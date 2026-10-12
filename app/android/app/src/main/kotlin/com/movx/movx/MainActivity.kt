@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import io.flutter.embedding.android.FlutterActivity
@@ -26,12 +27,28 @@ class MainActivity : FlutterActivity() {
     @Volatile private var cancel = false
     @Volatile private var running = false
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        // Keep the last crash so the next launch can show it on screen.
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { crashFile().writeText("${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.SUPPORTED_ABIS.joinToString()}\n\n${e.stackTraceToString()}") }
+            previous?.uncaughtException(thread, e)
+        }
+        super.onCreate(savedInstanceState)
+    }
+
+    private fun crashFile() = File(filesDir, "crash.txt")
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "movx/pipeline")
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "analysesDir" -> result.success(analysesDir().absolutePath)
+                "lastCrash" -> {
+                    val f = crashFile()
+                    result.success(if (f.exists()) f.readText().also { f.delete() } else null)
+                }
                 "device" -> result.success("${Build.MANUFACTURER} ${Build.MODEL}")
                 "pickVideo" -> {
                     pending = result
