@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+
+/// "Leather and scorebook" tokens from the BowlSense UI prototype (tailwind.config.js).
+class C {
+  static const leather100 = Color(0xFFE8D3CB);
+  static const leather600 = Color(0xFF96372C);
+  static const leather700 = Color(0xFF7A2A22);
+  static const leather800 = Color(0xFF56201B);
+  static const leather900 = Color(0xFF3D1512);
+  static const paper50 = Color(0xFFFBF7EE);
+  static const paper100 = Color(0xFFF4EDDF);
+  static const paper200 = Color(0xFFE8DEC9);
+  static const paper300 = Color(0xFFD6C8AC);
+  static const ink300 = Color(0xFFA89C8D);
+  static const ink500 = Color(0xFF7A6E62);
+  static const ink700 = Color(0xFF4A423A);
+  static const ink900 = Color(0xFF1F1A16);
+  static const seam = Color(0xFFF0E2C8);
+  static const willow = Color(0xFFC8A96A);
+  static const turf = Color(0xFF4E6B44);
+  static const ochre = Color(0xFFA9702A);
+  static const film = Color(0xFF241D18);
+}
+
+ThemeData buildTheme() {
+  final base = ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: C.leather700,
+      primary: C.leather700,
+      onPrimary: C.paper50,
+      secondary: C.ochre,
+      surface: C.paper50,
+      onSurface: C.ink900,
+    ),
+    scaffoldBackgroundColor: C.paper50,
+  );
+  return base.copyWith(
+    appBarTheme: const AppBarTheme(
+      backgroundColor: C.paper50,
+      foregroundColor: C.ink900,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      titleTextStyle: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900),
+    ),
+    dividerTheme: const DividerThemeData(color: C.paper300, thickness: 1, space: 1),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: C.leather700,
+        foregroundColor: C.paper50,
+        minimumSize: const Size.fromHeight(52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: C.leather700,
+        minimumSize: const Size.fromHeight(48),
+        side: const BorderSide(color: C.paper300),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: C.paper50,
+      indicatorColor: C.paper200,
+      labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12, color: C.ink700)),
+    ),
+  );
+}
+
+/// Small all-caps label above headings ("type-micro" in the prototype).
+class Eyebrow extends StatelessWidget {
+  const Eyebrow(this.text, {super.key, this.color = C.ink500});
+  final String text;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Text(text.toUpperCase(),
+      style: TextStyle(fontSize: 11, letterSpacing: 0.9, fontWeight: FontWeight.w600, color: color));
+}
+
+class SectionHeading extends StatelessWidget {
+  const SectionHeading(this.title, {super.key, this.eyebrow, this.action});
+  final String title;
+  final String? eyebrow;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              if (eyebrow != null) ...[Eyebrow(eyebrow!), const SizedBox(height: 4)],
+              Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900)),
+            ]),
+          ),
+          ?action,
+        ],
+      );
+}
+
+/// The oxblood "leather" panel used for the brand header.
+class LeatherPanel extends StatelessWidget {
+  const LeatherPanel({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(center: Alignment(-0.7, -1), radius: 1.4, colors: [Color(0xFF6A2A23), C.leather800]),
+        ),
+        child: child,
+      );
+}
+
+/// A thin stitched line, like a cricket ball's seam.
+class SeamRule extends StatelessWidget {
+  const SeamRule({super.key, this.color = C.seam});
+  final Color color;
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 6,
+        child: CustomPaint(painter: _SeamPainter(color), size: const Size(double.infinity, 6)),
+      );
+}
+
+class _SeamPainter extends CustomPainter {
+  _SeamPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color.withValues(alpha: 0.6)
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, size.height / 2), Offset(size.width, size.height / 2), p);
+    for (double x = 4; x < size.width; x += 10) {
+      canvas.drawLine(Offset(x, 0.5), Offset(x + 3, size.height - 0.5), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_SeamPainter old) => old.color != color;
+}
+
+const disclaimer =
+    'Screening estimate only. movx is not an ICC legality ruling; a formal bowling-action assessment needs an accredited biomechanics process.';

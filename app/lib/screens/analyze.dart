@@ -1,0 +1,228 @@
+import 'package:flutter/material.dart';
+
+import '../pipeline.dart';
+import '../theme.dart';
+import 'result.dart';
+
+/// Capture setup: record in the app at 240 fps, or import a clip (FR1, FR2, FR4).
+class AnalyzeScreen extends StatefulWidget {
+  const AnalyzeScreen({super.key});
+  @override
+  State<AnalyzeScreen> createState() => _AnalyzeScreenState();
+}
+
+class _AnalyzeScreenState extends State<AnalyzeScreen> {
+  String pass2 = Pipeline.pass2Models.keys.first;
+
+  Future<void> _go(Future<String?> source) async {
+    final uri = await source;
+    if (uri == null || !mounted) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ProcessingScreen(uri: uri, pass2Model: pass2)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Pipeline.instance;
+    return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
+      const Text('Analyze a delivery', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
+      const SizedBox(height: 16),
+      const _FramingGuide(),
+      const SizedBox(height: 16),
+      const _Check(Icons.swap_horiz, 'Side-on', 'Phone square to the run-up, on the bowling-arm side'),
+      const _Check(Icons.accessibility_new, 'Whole bowler in frame', 'From arm horizontal to well after release'),
+      const _Check(Icons.speed, '240 fps', 'Recorded in the app, or the phone\'s slow-motion mode'),
+      const _Check(Icons.back_hand_outlined, 'Right-arm bowlers', 'Left-arm actions are not supported yet'),
+      const SizedBox(height: 20),
+      FilledButton.icon(onPressed: () => _go(p.recordVideo()), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(onPressed: () => _go(p.pickVideo()), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
+      const SizedBox(height: 24),
+      const Eyebrow('Pose model for the delivery'),
+      const SizedBox(height: 4),
+      RadioGroup<String>(
+        groupValue: pass2,
+        onChanged: (v) => setState(() => pass2 = v!),
+        child: Column(children: [
+          for (final e in Pipeline.pass2Models.entries)
+            RadioListTile<String>(value: e.key, title: Text(e.value, style: const TextStyle(fontSize: 14)), contentPadding: EdgeInsets.zero, dense: true),
+        ]),
+      ),
+      const Text('The whole clip is scanned first with the quick model to find the delivery; the chosen model then measures about 150 frames around it.',
+          style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+    ]);
+  }
+}
+
+class _Check extends StatelessWidget {
+  const _Check(this.icon, this.title, this.body);
+  final IconData icon;
+  final String title, body;
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper200))),
+        child: Row(children: [
+          Icon(icon, size: 20, color: C.leather700),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(fontSize: 14, color: C.ink900, fontWeight: FontWeight.w600)),
+              Text(body, style: const TextStyle(fontSize: 12, color: C.ink500)),
+            ]),
+          ),
+        ]),
+      );
+}
+
+/// A small side-on framing sketch: camera perpendicular to the run-up.
+class _FramingGuide extends StatelessWidget {
+  const _FramingGuide();
+  @override
+  Widget build(BuildContext context) => Container(
+        height: 120,
+        decoration: BoxDecoration(color: C.film, borderRadius: BorderRadius.circular(4)),
+        child: CustomPaint(painter: _GuidePainter(), size: const Size(double.infinity, 120)),
+      );
+}
+
+class _GuidePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size s) {
+    final line = Paint()
+      ..color = C.paper300.withValues(alpha: 0.5)
+      ..strokeWidth = 1.5;
+    final y = s.height * 0.35;
+    canvas.drawLine(Offset(24, y), Offset(s.width - 24, y), line);
+    final tp = TextPainter(
+        text: const TextSpan(text: 'run-up  →  crease', style: TextStyle(color: C.paper100, fontSize: 11)),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    tp.paint(canvas, Offset(24, y - 18));
+    final cam = Offset(s.width / 2, s.height * 0.82);
+    canvas.drawLine(cam, Offset(s.width / 2, y + 6), Paint()
+      ..color = C.willow
+      ..strokeWidth = 1.5);
+    canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: cam, width: 30, height: 16), const Radius.circular(3)),
+        Paint()..color = C.willow);
+    final t2 = TextPainter(
+        text: const TextSpan(text: 'phone, 90° to the run-up', style: TextStyle(color: C.willow, fontSize: 11)),
+        textDirection: TextDirection.ltr)
+      ..layout();
+    t2.paint(canvas, Offset(s.width / 2 + 24, cam.dy - 7));
+  }
+
+  @override
+  bool shouldRepaint(_GuidePainter old) => false;
+}
+
+/// Named stages while the phone works (FR6, FR14), then the result or a rejection (FR13).
+class ProcessingScreen extends StatefulWidget {
+  const ProcessingScreen({super.key, required this.uri, required this.pass2Model});
+  final String uri;
+  final String pass2Model;
+  @override
+  State<ProcessingScreen> createState() => _ProcessingScreenState();
+}
+
+class _ProcessingScreenState extends State<ProcessingScreen> {
+  final p = Pipeline.instance;
+  static const stages = ['Finding the bowler', 'Finding the delivery', 'Measuring the delivery', 'Finding AH and BR'];
+
+  @override
+  void initState() {
+    super.initState();
+    p.addListener(_changed);
+    p.analyze(widget.uri, pass2Model: widget.pass2Model);
+  }
+
+  @override
+  void dispose() {
+    p.removeListener(_changed);
+    super.dispose();
+  }
+
+  Future<void> _changed() async {
+    if (!mounted) return;
+    if (p.state == RunState.done && p.runId != null) {
+      final a = await p.load(p.runId!);
+      if (!mounted || a == null) return;
+      p.state = RunState.idle;
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));
+      return;
+    }
+    if (p.state == RunState.cancelled) {
+      p.state = RunState.idle;
+      Navigator.pop(context);
+      return;
+    }
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = stages.indexOf(p.stage);
+    final failed = p.state == RunState.rejected || p.state == RunState.failed;
+    return PopScope(
+      canPop: failed,
+      child: Scaffold(
+        appBar: AppBar(title: Text(failed ? 'Measurement unavailable' : 'Processing'), automaticallyImplyLeading: failed),
+        body: Padding(
+          padding: const EdgeInsets.all(20),
+          child: failed ? _rejected() : _progress(current),
+        ),
+      ),
+    );
+  }
+
+  Widget _progress(int current) {
+    final secs = p.started == null ? 0 : DateTime.now().difference(p.started!).inSeconds;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Text('Working on the phone. You can wait here; nothing is uploaded.', style: TextStyle(color: C.ink700)),
+      const SizedBox(height: 20),
+      for (var i = 0; i < stages.length; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(children: [
+            Icon(
+              i < current ? Icons.check_circle : (i == current ? Icons.radio_button_checked : Icons.radio_button_unchecked),
+              color: i < current ? C.turf : (i == current ? C.leather700 : C.ink300),
+              size: 22,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(stages[i], style: TextStyle(fontSize: 15, color: i <= current ? C.ink900 : C.ink500)),
+                if (i == current && p.fraction > 0 && p.fraction < 1) ...[
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(value: p.fraction, color: C.leather700, backgroundColor: C.paper200),
+                ],
+              ]),
+            ),
+          ]),
+        ),
+      const Spacer(),
+      Text('${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')} elapsed',
+          textAlign: TextAlign.center, style: const TextStyle(color: C.ink500, fontFamily: 'monospace')),
+      const SizedBox(height: 12),
+      OutlinedButton(onPressed: p.cancel, child: const Text('Cancel')),
+    ]);
+  }
+
+  Widget _rejected() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Icon(Icons.error_outline, size: 40, color: C.ochre),
+        const SizedBox(height: 12),
+        Text(p.message ?? 'Something went wrong.', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: C.ink900)),
+        const SizedBox(height: 8),
+        if (p.fix != null) Text(p.fix!, style: const TextStyle(color: C.ink700, height: 1.5)),
+        if (p.state == RunState.failed)
+          const Text('This is a bug, not a problem with your clip. Please share this message with the team.',
+              style: TextStyle(color: C.ink700, height: 1.5)),
+        const Spacer(),
+        FilledButton(
+            onPressed: () {
+              p.state = RunState.idle;
+              Navigator.pop(context);
+            },
+            child: const Text('Try another clip')),
+      ]);
+}
