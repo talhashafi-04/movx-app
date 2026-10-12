@@ -2,7 +2,6 @@ package com.movx.movx
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.SystemClock
@@ -20,7 +19,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A clip the app can't measure, with a reason and what to do about it (FR13). */
-class Rejected(val reason: String, val fix: String) : Exception(reason)
+class Rejected(val reason: String, val fix: String, val detail: String? = null) : Exception(reason)
 
 class Cancelled : Exception("cancelled")
 
@@ -42,78 +41,109 @@ class Analyzer(
 
     fun analyze(uri: Uri, outDir: File): JSONObject {
         val r = MediaMetadataRetriever()
+        val rotation: Int
+        val durationMs: Long
+        val captureFps: Float?
+        val estimate: Int
         try {
             r.setDataSource(context, uri)
-            val total = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull()
-                ?: throw Rejected("This video's frames can't be read.", "Try exporting the clip again, or record it in the app.")
-            val rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
-            val durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
-            val captureFps = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()
-            if (total < 60) throw Rejected("The clip is too short ($total frames).", "Record from the start of the run-up until after release.")
-
-            // ---- pass 1
-            val t0 = SystemClock.elapsedRealtime()
-            val rough: FloatArray
-            val pass1Acc: String
-            PoseModel(context, env, "models/$pass1Model").use { m ->
-                pass1Acc = m.accelerator
-                rough = runPose(r, rotation, m, 0, total, "Finding the bowler", null)
-            }
-            val t1 = SystemClock.elapsedRealtime()
-            progress("Finding the delivery", 0.0)
-            val ev1 = events(rough, total)
-                ?: throw Rejected("No bowler was found in the clip.", "Film side-on with the whole bowler in frame.")
-            if (ev1.ahScore < MIN_SCORE || ev1.brScore < MIN_SCORE) {
-                throw Rejected("No delivery was found in the clip.", "Make sure the whole action, from arm horizontal to release, is in the recording.")
-            }
-            val ws = max(0, ev1.ah - MARGIN)
-            val we = min(total - 1, ev1.br + MARGIN)
-            val n = we - ws + 1
-
-            // ---- pass 2
-            val framesDir = File(outDir, "frames").apply { mkdirs() }
-            val fine: FloatArray
-            val pass2Acc: String
-            val size = IntArray(2)
-            PoseModel(context, env, "models/$pass2Model").use { m ->
-                pass2Acc = m.accelerator
-                fine = runPose(r, rotation, m, ws, n, "Measuring the delivery", framesDir, size)
-            }
-            val t2 = SystemClock.elapsedRealtime()
-            progress("Finding AH and BR", 0.0)
-            val ev2 = events(fine, n) ?: throw Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.")
-            val armConf = armVisibility(fine, n)
-            if (armConf < MIN_ARM_CONF) {
-                throw Rejected("The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.")
-            }
-            val t3 = SystemClock.elapsedRealtime()
-
-            val kp = JSONArray()
-            for (v in fine) kp.put(if (v.isNaN()) JSONObject.NULL else ((v * 10).roundToInt() / 10.0))
-            val res = JSONObject()
-                .put("version", 1)
-                .put("id", outDir.name)
-                .put("createdAt", System.currentTimeMillis())
-                .put("source", displayName(uri))
-                .put("frameCount", total)
-                .put("durationMs", durationMs)
-                .put("captureFps", captureFps ?: JSONObject.NULL)
-                .put("width", size[0]).put("height", size[1])
-                .put("windowStart", ws + 1).put("windowEnd", we + 1)
-                .put("ah", ws + ev2.ah + 1).put("br", ws + ev2.br + 1)
-                .put("ahScore", ev2.ahScore.toDouble()).put("brScore", ev2.brScore.toDouble())
-                .put("ahSpread", ev2.ahSpread).put("brSpread", ev2.brSpread)
-                .put("roughAh", ev1.ah + 1).put("roughBr", ev1.br + 1)
-                .put("armVisibility", armConf)
-                .put("pass1Model", pass1Model).put("pass2Model", pass2Model)
-                .put("pass1Accelerator", pass1Acc).put("pass2Accelerator", pass2Acc)
-                .put("pass1Ms", t1 - t0).put("pass2Ms", t2 - t1).put("tcnMs", t3 - t2)
-                .put("keypoints", kp)
-            File(outDir, "result.json").writeText(res.toString())
-            return res
+            rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            captureFps = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()
+            estimate = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull()
+                ?: (durationMs * 30 / 1000).toInt()
+        } catch (e: Exception) {
+            throw Rejected("This video can't be opened.", "Try exporting the clip again as MP4, or record it in the app.")
         } finally {
             r.release()
         }
+        val video = VideoFrames(context, uri, rotation)
+
+        // ---- pass 1: every frame, small
+        val t0 = SystemClock.elapsedRealtime()
+        val roughList = ArrayList<FloatArray>()
+        val pass1Acc: String
+        var people1 = 0
+        var size1 = ""
+        PoseModel(context, env, "models/$pass1Model").use { m ->
+            pass1Acc = m.accelerator
+            video.decode(0, -1, PASS1_SIDE) { i, frame ->
+                if (cancelled()) throw Cancelled()
+                if (i == 0) size1 = "${frame.width}x${frame.height}"
+                val k = FloatArray(51) { Float.NaN }
+                m.detect(frame).let(PoseDecode::largest)?.let { people1++; it.kpts.copyInto(k) }
+                roughList.add(k)
+                frame.recycle()
+                if (i % 8 == 0) progress("Finding the bowler", min(0.99, i.toDouble() / max(estimate, 1)))
+            }
+        }
+        val total = roughList.size
+        val rough = FloatArray(total * 51).also { a -> roughList.forEachIndexed { i, k -> k.copyInto(a, i * 51) } }
+        val diag = "Read $total frames ($size1, rotation $rotation). Person found in $people1. Model on $pass1Acc."
+        if (total < 60) throw Rejected("The clip is too short ($total frames).", "Record from the start of the run-up until after release.", diag)
+        val t1 = SystemClock.elapsedRealtime()
+        progress("Finding the delivery", 0.0)
+        val ev1 = events(rough, total)
+            ?: throw Rejected("No bowler was found in the clip.", "Film side-on with the whole bowler in frame.", diag)
+        if (ev1.ahScore < MIN_SCORE || ev1.brScore < MIN_SCORE) {
+            throw Rejected("No delivery was found in the clip.",
+                "Make sure the whole action, from arm horizontal to release, is in the recording.", diag)
+        }
+        val ws = max(0, ev1.ah - MARGIN)
+        val we = min(total - 1, ev1.br + MARGIN)
+
+        // ---- pass 2: the delivery window, chosen model, frames saved for replay
+        val framesDir = File(outDir, "frames").apply { mkdirs() }
+        val fine = FloatArray((we - ws + 1) * 51) { Float.NaN }
+        var n = 0
+        val pass2Acc: String
+        val size = IntArray(2)
+        PoseModel(context, env, "models/$pass2Model").use { m ->
+            pass2Acc = m.accelerator
+            video.decode(ws, we, SAVE_MAX) { i, frame ->
+                if (cancelled()) throw Cancelled()
+                val j = i - ws
+                size[0] = frame.width; size[1] = frame.height
+                m.detect(frame).let(PoseDecode::largest)?.kpts?.copyInto(fine, j * 51)
+                saveJpeg(frame, File(framesDir, "%05d.jpg".format(j)))
+                frame.recycle()
+                n = j + 1
+                progress("Measuring the delivery", n.toDouble() / (we - ws + 1))
+            }
+        }
+        val t2 = SystemClock.elapsedRealtime()
+        progress("Finding AH and BR", 0.0)
+        val ev2 = (if (n > 0) events(fine, n) else null)
+            ?: throw Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
+        val armConf = armVisibility(fine, n)
+        if (armConf < MIN_ARM_CONF) {
+            throw Rejected("The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.", diag)
+        }
+        val t3 = SystemClock.elapsedRealtime()
+
+        val kp = JSONArray()
+        for (idx in 0 until n * 51) fine[idx].let { kp.put(if (it.isNaN()) JSONObject.NULL else ((it * 10).roundToInt() / 10.0)) }
+        val res = JSONObject()
+            .put("version", 1)
+            .put("id", outDir.name)
+            .put("createdAt", System.currentTimeMillis())
+            .put("source", displayName(uri))
+            .put("frameCount", total)
+            .put("durationMs", durationMs)
+            .put("captureFps", captureFps ?: JSONObject.NULL)
+            .put("width", size[0]).put("height", size[1])
+            .put("windowStart", ws + 1).put("windowEnd", ws + n)
+            .put("ah", ws + ev2.ah + 1).put("br", ws + ev2.br + 1)
+            .put("ahScore", ev2.ahScore.toDouble()).put("brScore", ev2.brScore.toDouble())
+            .put("ahSpread", ev2.ahSpread).put("brSpread", ev2.brSpread)
+            .put("roughAh", ev1.ah + 1).put("roughBr", ev1.br + 1)
+            .put("armVisibility", armConf)
+            .put("pass1Model", pass1Model).put("pass2Model", pass2Model)
+            .put("pass1Accelerator", pass1Acc).put("pass2Accelerator", pass2Acc)
+            .put("pass1Ms", t1 - t0).put("pass2Ms", t2 - t1).put("tcnMs", t3 - t2)
+            .put("keypoints", kp)
+        File(outDir, "result.json").writeText(res.toString())
+        return res
     }
 
     private fun events(kpts: FloatArray, t: Int): Tcn.Events? {
@@ -137,43 +167,6 @@ class Analyzer(
         return if (c == 0) 0.0 else s / c
     }
 
-    /** Runs a pose model over frames [start, start + count). Returns count x 17 x 3, NaN where nobody was found. */
-    private fun runPose(
-        r: MediaMetadataRetriever, rotation: Int, m: PoseModel, start: Int, count: Int,
-        stage: String, saveDir: File?, size: IntArray? = null,
-    ): FloatArray {
-        val out = FloatArray(count * 51) { Float.NaN }
-        val rawW = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
-        val rawH = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
-        val params = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.ARGB_8888 }
-        var i = 0
-        while (i < count) {
-            if (cancelled()) throw Cancelled()
-            val chunk = min(CHUNK, count - i)
-            val frames = r.getFramesAtIndex(start + i, chunk, params)
-            for ((j, raw) in frames.withIndex()) {
-                val frame = upright(raw, rotation, rawW, rawH)
-                size?.let { it[0] = frame.width; it[1] = frame.height }
-                m.detect(frame).let(PoseDecode::largest)?.kpts?.copyInto(out, (i + j) * 51)
-                if (saveDir != null) saveJpeg(frame, File(saveDir, "%05d.jpg".format(i + j)))
-                if (frame !== raw) frame.recycle()
-                raw.recycle()
-            }
-            i += chunk
-            progress(stage, i.toDouble() / count)
-        }
-        return out
-    }
-
-    /**
-     * The platform normally returns frames with the video's rotation applied. If a 90/270 degree video
-     * comes back in its stored (unrotated) shape, rotate it here so poses are upright.
-     */
-    private fun upright(b: Bitmap, rotation: Int, rawW: Int, rawH: Int): Bitmap {
-        if (rotation % 180 == 0 || rawW == rawH || b.width != rawW || b.height != rawH) return b
-        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
-    }
-
     private fun saveJpeg(b: Bitmap, f: File) {
         val s = min(1f, SAVE_MAX / max(b.width, b.height).toFloat())
         val small = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).roundToInt(), (b.height * s).roundToInt(), true) else b
@@ -190,7 +183,7 @@ class Analyzer(
 
     companion object {
         const val MARGIN = 60
-        const val CHUNK = 8
+        const val PASS1_SIDE = 640
         const val SAVE_MAX = 1280
         const val MIN_SCORE = 0.2f
         const val MIN_ARM_CONF = 0.4

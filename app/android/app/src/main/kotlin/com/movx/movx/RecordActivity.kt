@@ -15,6 +15,7 @@ import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -114,7 +115,9 @@ class RecordActivity : Activity() {
     private fun prepareRecorder(): MediaRecorder {
         val dir = File(filesDir, "recordings").apply { mkdirs() }
         file = File(dir, "rec_${System.currentTimeMillis()}.mp4")
-        return MediaRecorder(this).apply {
+        // MediaRecorder(Context) only exists from Android 12.
+        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        return r.apply {
             setVideoSource(MediaRecorder.VideoSource.SURFACE)
             setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             setOutputFile(file!!.absolutePath)

@@ -76,6 +76,8 @@ class Pipeline extends ChangeNotifier {
   String? runId;
   String? message;
   String? fix;
+  /// Diagnostics for a rejection (frames read, people found, accelerator), shown small for testers.
+  String? detail;
   DateTime? started;
 
   Future<String?> pickVideo() => backend.pickVideo();
@@ -88,6 +90,7 @@ class Pipeline extends ChangeNotifier {
     fraction = 0;
     message = null;
     fix = null;
+    detail = null;
     started = DateTime.now();
     notifyListeners();
     runId = await backend.analyze(uri, pass2Model);
@@ -105,6 +108,7 @@ class Pipeline extends ChangeNotifier {
         state = RunState.rejected;
         message = a['reason'] as String;
         fix = a['fix'] as String;
+        detail = a['detail'] as String?;
       case 'failed':
         state = RunState.failed;
         message = a['message'] as String;

@@ -96,7 +96,7 @@ class MainActivity : FlutterActivity() {
                 send("done", mapOf("id" to id))
             } catch (e: Rejected) {
                 out.deleteRecursively()
-                send("rejected", mapOf("id" to id, "reason" to e.reason, "fix" to e.fix))
+                send("rejected", mapOf("id" to id, "reason" to e.reason, "fix" to e.fix, "detail" to e.detail))
             } catch (e: Cancelled) {
                 out.deleteRecursively()
                 send("cancelled", mapOf("id" to id))

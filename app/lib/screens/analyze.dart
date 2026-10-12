@@ -215,6 +215,10 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         Text(p.message ?? 'Something went wrong.', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: C.ink900)),
         const SizedBox(height: 8),
         if (p.fix != null) Text(p.fix!, style: const TextStyle(color: C.ink700, height: 1.5)),
+        if (p.detail != null) ...[
+          const SizedBox(height: 16),
+          SelectableText(p.detail!, style: const TextStyle(color: C.ink500, fontSize: 12, fontFamily: 'monospace')),
+        ],
         if (p.state == RunState.failed)
           const Text('This is a bug, not a problem with your clip. Please share this message with the team.',
               style: TextStyle(color: C.ink700, height: 1.5)),

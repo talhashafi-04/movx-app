@@ -2,6 +2,7 @@ package com.movx.movx
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -14,10 +15,11 @@ import kotlin.math.min
 
 /** One YOLO26 pose model on LiteRT. Tries the GPU first and falls back to 4 CPU threads. */
 class PoseModel(context: Context, env: Environment, val asset: String) : AutoCloseable {
-    private val model: CompiledModel
-    val accelerator: String
-    private val inputs: List<com.google.ai.edge.litert.TensorBuffer>
-    private val outputs: List<com.google.ai.edge.litert.TensorBuffer>
+    private var model: CompiledModel
+    var accelerator: String
+        private set
+    private var inputs: List<com.google.ai.edge.litert.TensorBuffer>
+    private var outputs: List<com.google.ai.edge.litert.TensorBuffer>
     val inputSize: Int
     private val nAnchors: Int
     private val boxed: Bitmap
@@ -27,16 +29,14 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
     private val input: FloatArray
 
     init {
-        var m: CompiledModel
-        var acc: String
+        var m: CompiledModel? = null
+        var acc = "CPU"
         try {
             m = CompiledModel.create(context.assets, asset, CompiledModel.Options(Accelerator.GPU, Accelerator.CPU), env)
             acc = "GPU"
         } catch (e: Exception) {
-            m = CompiledModel.create(context.assets, asset,
-                CompiledModel.Options(Accelerator.CPU).apply { cpuOptions = CompiledModel.CpuOptions(4, null, null) }, env)
-            acc = "CPU"
         }
+        if (m == null) m = cpu(context, env)
         model = m
         accelerator = acc
         val inDims = model.getInputTensorType("args_0").layout?.dimensions ?: listOf(1, 3, 640, 640)
@@ -49,6 +49,28 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
         canvas = Canvas(boxed)
         pixels = IntArray(inputSize * inputSize)
         input = FloatArray(3 * inputSize * inputSize)
+        if (accelerator == "GPU" && !selfTest(context)) {
+            // Some GPU drivers run the model but return garbage. If the bundled test frame's bowler
+            // isn't found, switch to the CPU.
+            closeModel()
+            model = cpu(context, env)
+            accelerator = "CPU (GPU failed self-test)"
+            inputs = model.createInputBuffers()
+            outputs = model.createOutputBuffers()
+        }
+    }
+
+    private fun cpu(context: Context, env: Environment) = CompiledModel.create(context.assets, asset,
+        CompiledModel.Options(Accelerator.CPU).apply { cpuOptions = CompiledModel.CpuOptions(4, null, null) }, env)
+
+    /** The bowler in assets/selftest.jpg (640x360) stands around x 150-290, y 115-355. */
+    private fun selfTest(context: Context): Boolean = try {
+        val b = context.assets.open("selftest.jpg").use { BitmapFactory.decodeStream(it) }
+        val p = PoseDecode.largest(detect(b))
+        b.recycle()
+        p != null && p.score >= 0.5f && (p.x1 + p.x2) / 2 in 180f..260f && (p.y1 + p.y2) / 2 in 190f..280f
+    } catch (e: Exception) {
+        false
     }
 
     /** All people in the frame, in the frame's pixel coordinates. */
@@ -71,7 +93,9 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
         return PoseDecode.decode(outputs[0].readFloat(), nAnchors, lb)
     }
 
-    override fun close() {
+    override fun close() = closeModel()
+
+    private fun closeModel() {
         inputs.forEach { it.close() }
         outputs.forEach { it.close() }
         model.close()
