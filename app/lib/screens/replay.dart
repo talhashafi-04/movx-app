@@ -49,7 +49,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
     // Warm the image cache so stepping is smooth.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (var f = a.windowStart; f <= a.windowEnd; f += 1) {
-        precacheImage(FileImage(a.frameFile(f)), context);
+        precacheImage(a.frameImage(f), context);
       }
     });
   }

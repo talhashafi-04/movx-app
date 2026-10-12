@@ -1,13 +1,11 @@
-import 'dart:convert';
-import 'dart:io';
+import 'package:flutter/widgets.dart';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'backend.dart';
+import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
 
-/// One saved analysis: result.json plus the delivery window's frames, in the app's files dir.
+/// One saved analysis: result.json plus the delivery window's frames.
 class Analysis {
-  Analysis(this.dir, this.json);
-  final Directory dir;
+  Analysis(this.json);
   final Map<String, dynamic> json;
 
   String get id => json['id'] as String;
@@ -43,10 +41,10 @@ class Analysis {
     return k.every((v) => v == null) ? null : k;
   }
 
-  File frameFile(int frame) =>
-      File('${dir.path}/frames/${(frame - windowStart).toString().padLeft(5, '0')}.jpg');
+  /// The still for an absolute 1-based frame inside the window.
+  ImageProvider frameImage(int frame) => Pipeline.instance.backend.frame(id, frame - windowStart);
 
-  Future<void> save() => File('${dir.path}/result.json').writeAsString(jsonEncode(json));
+  Future<void> save() => Pipeline.instance.backend.save(id, json);
 
   Future<void> correct({int? ah, int? br}) async {
     if (ah != null) json['correctedAh'] = ah == detectedAh ? null : ah;
@@ -54,18 +52,18 @@ class Analysis {
     await save();
   }
 
-  Future<void> delete() => dir.delete(recursive: true);
+  Future<void> delete() => Pipeline.instance.backend.delete(id);
 }
 
 enum RunState { idle, running, done, rejected, failed, cancelled }
 
-/// Talks to the native pipeline (MainActivity.kt) over the movx/pipeline channel.
+/// Runs analyses on the phone (Android) or the movx dev server (web) and tracks the current run.
 class Pipeline extends ChangeNotifier {
   Pipeline._() {
-    _ch.setMethodCallHandler(_onCall);
+    backend = createBackend(_onEvent);
   }
   static final Pipeline instance = Pipeline._();
-  static const _ch = MethodChannel('movx/pipeline');
+  late final Backend backend;
 
   static const pass2Models = {
     'yolo26x-pose_int8w.tflite': 'Accurate (YOLO26x, int8 weights)',
@@ -80,9 +78,9 @@ class Pipeline extends ChangeNotifier {
   String? fix;
   DateTime? started;
 
-  Future<String?> pickVideo() => _ch.invokeMethod<String>('pickVideo');
-  Future<String?> recordVideo() => _ch.invokeMethod<String>('recordVideo');
-  Future<void> cancel() => _ch.invokeMethod('cancel');
+  Future<String?> pickVideo() => backend.pickVideo();
+  Future<String?> recordVideo() => backend.recordVideo();
+  Future<void> cancel() => backend.cancel();
 
   Future<void> analyze(String uri, {String pass2Model = 'yolo26x-pose_int8w.tflite'}) async {
     state = RunState.running;
@@ -92,12 +90,12 @@ class Pipeline extends ChangeNotifier {
     fix = null;
     started = DateTime.now();
     notifyListeners();
-    runId = await _ch.invokeMethod<String>('analyze', {'uri': uri, 'pass2Model': pass2Model});
+    runId = await backend.analyze(uri, pass2Model);
   }
 
-  Future<dynamic> _onCall(MethodCall call) async {
-    final a = Map<String, dynamic>.from(call.arguments as Map);
-    switch (call.method) {
+  void _onEvent(String method, Map<String, dynamic> a) {
+    if (state != RunState.running) return;
+    switch (method) {
       case 'progress':
         stage = a['stage'] as String;
         fraction = (a['fraction'] as num).toDouble();
@@ -116,27 +114,13 @@ class Pipeline extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Directory> _root() async => Directory((await _ch.invokeMethod<String>('analysesDir'))!);
-
   Future<Analysis?> load(String id) async {
-    final d = Directory('${(await _root()).path}/$id');
-    final f = File('${d.path}/result.json');
-    if (!await f.exists()) return null;
-    return Analysis(d, jsonDecode(await f.readAsString()) as Map<String, dynamic>);
+    final j = await backend.load(id);
+    return j == null ? null : Analysis(j);
   }
 
   Future<List<Analysis>> list() async {
-    final root = await _root();
-    final out = <Analysis>[];
-    if (!await root.exists()) return out;
-    await for (final d in root.list()) {
-      if (d is! Directory) continue;
-      final f = File('${d.path}/result.json');
-      if (!await f.exists()) continue;
-      try {
-        out.add(Analysis(d, jsonDecode(await f.readAsString()) as Map<String, dynamic>));
-      } catch (_) {}
-    }
+    final out = (await backend.list()).map(Analysis.new).toList();
     out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     return out;
   }

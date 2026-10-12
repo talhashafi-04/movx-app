@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../pipeline.dart';
@@ -177,7 +178,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
   Widget _progress(int current) {
     final secs = p.started == null ? 0 : DateTime.now().difference(p.started!).inSeconds;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const Text('Working on the phone. You can wait here; nothing is uploaded.', style: TextStyle(color: C.ink700)),
+      const Text(kIsWeb ? 'Working on the movx dev server. Keep this tab open.' : 'Working on the phone. You can wait here; nothing is uploaded.', style: TextStyle(color: C.ink700)),
       const SizedBox(height: 20),
       for (var i = 0; i < stages.length; i++)
         Padding(

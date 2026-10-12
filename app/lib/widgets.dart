@@ -27,7 +27,7 @@ class PoseFrame extends StatelessWidget {
       child: Container(
         color: C.film,
         child: Stack(fit: StackFit.expand, children: [
-          Image.file(a.frameFile(frame), fit: BoxFit.fill, gaplessPlayback: true),
+          Image(image: a.frameImage(frame), fit: BoxFit.fill, gaplessPlayback: true),
           if (skeleton)
             CustomPaint(painter: SkeletonPainter(a.keypoints(frame), a.width.toDouble(), a.height.toDouble(), labels)),
           if (tag != null)

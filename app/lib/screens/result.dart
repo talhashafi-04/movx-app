@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../pipeline.dart';
@@ -102,7 +103,7 @@ class _ResultScreenState extends State<ResultScreen> {
         _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
         _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
         _row('Pose model', '${a.json['pass2Model']} on ${a.json['pass2Accelerator']}'),
-        _row('Time on phone', '${(((a.json['pass1Ms'] as int) + (a.json['pass2Ms'] as int)) / 1000).toStringAsFixed(1)} s '
+        _row(kIsWeb ? 'Processing time' : 'Time on phone', '${(((a.json['pass1Ms'] as int) + (a.json['pass2Ms'] as int)) / 1000).toStringAsFixed(1)} s '
             '(scan ${((a.json['pass1Ms'] as int) / 1000).toStringAsFixed(1)} s, measure ${((a.json['pass2Ms'] as int) / 1000).toStringAsFixed(1)} s)'),
         const SizedBox(height: 20),
         const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),

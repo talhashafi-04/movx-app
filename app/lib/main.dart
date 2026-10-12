@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -42,7 +43,7 @@ class _ShellState extends State<Shell> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _showLastCrash());
+    if (!kIsWeb) WidgetsBinding.instance.addPostFrameCallback((_) => _showLastCrash());
   }
 
   Future<void> _showLastCrash() async {
