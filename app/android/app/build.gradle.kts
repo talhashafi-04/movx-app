@@ -44,6 +44,10 @@ android {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            // R8 was renaming Flutter's and LiteRT's JNI classes (the Flutter plugin's
+            // keep rules aren't applied under AGP 9), so the native side crashed on launch.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }
