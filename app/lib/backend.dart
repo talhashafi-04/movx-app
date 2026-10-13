@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 /// Where analyses run and live. On Android it is the on-phone pipeline (MainActivity.kt);
-/// on the web it is the movx dev server (apps/movx_server).
+/// on the web it is the movx dev server (server/).
 abstract class Backend {
   /// Calls back with the same events the native pipeline sends: progress, done, rejected, failed, cancelled.
   Backend(this.onEvent);

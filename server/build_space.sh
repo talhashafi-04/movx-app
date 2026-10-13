@@ -3,7 +3,7 @@
 # server code + the app's models + the Flutter web build.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-app=$here/../movx_app
+app=$here/../app
 out=${1:-$here/space}
 (cd "$app" && flutter build web --release --no-web-resources-cdn)
 rm -rf "$out" && mkdir -p "$out"

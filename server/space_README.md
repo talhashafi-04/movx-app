@@ -9,4 +9,4 @@ pinned: false
 ---
 
 movx V1 dev server: upload a side-on delivery, get Arm Horizontal and Ball Release frames.
-Built from apps/movx_server and apps/movx_app (web) in github.com/talhashafi-04/movx.
+Built from server/ and app/ (web) in github.com/talhashafi-04/movx-app.

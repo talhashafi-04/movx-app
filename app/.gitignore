@@ -47,5 +47,3 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Large model weights (copy from the export step before building)
-android/app/src/main/assets/models/*.tflite
