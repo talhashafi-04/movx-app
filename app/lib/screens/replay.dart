@@ -21,6 +21,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
   late int frame = widget.ah;
   bool skeleton = true, labels = false, markers = true;
   Timer? timer;
+  int shown = -1; // last frame whose picture is on screen
   int fps = 30; // display rate: 30 = 8x slower than real time for 240 fps footage
 
   void _play() {
@@ -34,7 +35,9 @@ class _ReplayScreenState extends State<ReplayScreen> {
       if (frame >= a.windowEnd) {
         timer?.cancel();
         setState(() => timer = null);
-      } else {
+      } else if (shown == frame) {
+        // Only move on once the current picture is up, so a slow phone plays slower instead of
+        // letting the skeleton and timeline run ahead of the video.
         setState(() => frame++);
       }
     });
@@ -46,29 +49,43 @@ class _ReplayScreenState extends State<ReplayScreen> {
   @override
   void initState() {
     super.initState();
-    // Warm the image cache so stepping is smooth.
+    // Warm the image cache so stepping is smooth. Frames are decoded at screen width, and the
+    // cache is raised so the whole window (about 150 frames) fits.
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 300 << 20;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       for (var f = a.windowStart; f <= a.windowEnd; f += 1) {
-        precacheImage(a.frameImage(f), context);
+        precacheImage(ResizeImage(a.frameImage(f), width: _decodeWidth, policy: ResizeImagePolicy.fit), context);
       }
     });
+  }
+
+  int get _decodeWidth {
+    final v = WidgetsBinding.instance.platformDispatcher.views.first;
+    return (v.physicalSize.width).round().clamp(320, 1280);
   }
 
   @override
   void dispose() {
     timer?.cancel();
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 100 << 20;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final rel = frame == widget.ah ? ' · AH' : (frame == widget.br ? ' · BR' : '');
     return Scaffold(
       appBar: AppBar(title: const Text('Annotated replay')),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(3),
-          child: PoseFrame(a: a, frame: frame, skeleton: skeleton, labels: labels, tag: 'Frame $frame$rel'),
+          child: PoseFrame(
+              a: a,
+              frame: frame,
+              skeleton: skeleton,
+              labels: labels,
+              decodeWidth: _decodeWidth,
+              onShown: (f) => shown = f,
+              tag: (f) => 'Frame $f${f == widget.ah ? ' · AH' : (f == widget.br ? ' · BR' : '')}'),
         ),
         const SizedBox(height: 12),
         _Timeline(

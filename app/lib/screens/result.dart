@@ -122,9 +122,15 @@ class _ResultScreenState extends State<ResultScreen> {
 
   Widget _event(String name, String short, int frame, bool confident, ValueChanged<int> set) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(3),
-        child: PoseFrame(a: a, frame: frame, tag: '$short $frame'),
+      GestureDetector(
+        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FrameViewer(a: a, frame: frame, title: name))),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(3),
+          child: Stack(children: [
+            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f'),
+            const Positioned(right: 6, bottom: 6, child: Icon(Icons.open_in_full, size: 18, color: C.paper50)),
+          ]),
+        ),
       ),
       const SizedBox(height: 6),
       Text(name, style: const TextStyle(fontWeight: FontWeight.w600, color: C.ink900)),

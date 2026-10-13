@@ -12,34 +12,163 @@ const _armEdges = {'6-8', '8-10'};
 const jointNames = {6: 'Shoulder', 8: 'Elbow', 10: 'Wrist'};
 
 /// One frame of the delivery window with the bowler's skeleton drawn over it (FR15).
-class PoseFrame extends StatelessWidget {
-  const PoseFrame({super.key, required this.a, required this.frame, this.skeleton = true, this.labels = false, this.tag});
+/// The skeleton is drawn for the frame whose picture is on screen, so when a picture is
+/// slow to load, the previous picture and its own skeleton stay up together.
+class PoseFrame extends StatefulWidget {
+  const PoseFrame({
+    super.key,
+    required this.a,
+    required this.frame,
+    this.skeleton = true,
+    this.labels = false,
+    this.tag,
+    this.decodeWidth,
+    this.onShown,
+  });
   final Analysis a;
   final int frame;
   final bool skeleton;
   final bool labels;
-  final String? tag;
+  final String Function(int shown)? tag;
+
+  /// Decode the JPEG at this width (saves memory in the replay); null = full size.
+  final int? decodeWidth;
+
+  /// Called after [frame]'s picture is on screen.
+  final ValueChanged<int>? onShown;
+
+  @override
+  State<PoseFrame> createState() => _PoseFrameState();
+}
+
+class _PoseFrameState extends State<PoseFrame> {
+  ImageInfo? _image;
+  int? _shown;
+  ImageStream? _stream;
+  ImageStreamListener? _listener;
+
+  ImageProvider _provider(int f) {
+    final p = widget.a.frameImage(f);
+    return widget.decodeWidth == null ? p : ResizeImage(p, width: widget.decodeWidth, policy: ResizeImagePolicy.fit);
+  }
+
+  void _load() {
+    final f = widget.frame;
+    final stream = _provider(f).resolve(createLocalImageConfiguration(context));
+    if (_stream?.key == stream.key && _shown == f) return;
+    if (_listener != null) _stream?.removeListener(_listener!);
+    _listener = ImageStreamListener((info, _) {
+      if (!mounted || widget.frame != f) return;
+      setState(() {
+        _image = info;
+        _shown = f;
+      });
+      widget.onShown?.call(f);
+    });
+    _stream = stream..addListener(_listener!);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(PoseFrame old) {
+    super.didUpdateWidget(old);
+    if (old.frame != widget.frame || old.a != widget.a || old.decodeWidth != widget.decodeWidth) _load();
+  }
+
+  @override
+  void dispose() {
+    if (_listener != null) _stream?.removeListener(_listener!);
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final a = widget.a;
+    final shown = _shown;
     return AspectRatio(
       aspectRatio: a.width / a.height,
       child: Container(
         color: C.film,
         child: Stack(fit: StackFit.expand, children: [
-          Image(image: a.frameImage(frame), fit: BoxFit.fill, gaplessPlayback: true),
-          if (skeleton)
-            CustomPaint(painter: SkeletonPainter(a.keypoints(frame), a.width.toDouble(), a.height.toDouble(), labels)),
-          if (tag != null)
+          if (_image != null) RawImage(image: _image!.image, fit: BoxFit.fill),
+          if (widget.skeleton && shown != null)
+            CustomPaint(painter: SkeletonPainter(a.keypoints(shown), a.width.toDouble(), a.height.toDouble(), widget.labels)),
+          if (widget.tag != null && shown != null)
             Positioned(
               left: 8,
               top: 8,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 color: C.ink900.withValues(alpha: 0.75),
-                child: Text(tag!, style: const TextStyle(color: C.paper50, fontSize: 12, fontFamily: 'monospace')),
+                child: Text(widget.tag!(shown), style: const TextStyle(color: C.paper50, fontSize: 12, fontFamily: 'monospace')),
               ),
             ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// A still in full screen: pinch to zoom, step frame by frame, skeleton on or off.
+class FrameViewer extends StatefulWidget {
+  const FrameViewer({super.key, required this.a, required this.frame, required this.title});
+  final Analysis a;
+  final int frame;
+  final String title;
+  @override
+  State<FrameViewer> createState() => _FrameViewerState();
+}
+
+class _FrameViewerState extends State<FrameViewer> {
+  late int frame = widget.frame;
+  bool skeleton = true, labels = true;
+
+  void _go(int f) => setState(() => frame = f.clamp(widget.a.windowStart, widget.a.windowEnd));
+
+  @override
+  Widget build(BuildContext context) {
+    final off = frame - widget.frame;
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text(off == 0 ? '${widget.title} · frame $frame' : 'Frame $frame (${off > 0 ? '+' : ''}$off)',
+            style: const TextStyle(color: Colors.white, fontSize: 17)),
+        actions: [
+          IconButton(
+              tooltip: 'Skeleton',
+              onPressed: () => setState(() => skeleton = !skeleton),
+              icon: Icon(skeleton ? Icons.accessibility_new : Icons.accessibility_new_outlined,
+                  color: skeleton ? C.joint : Colors.white54)),
+          IconButton(
+              tooltip: 'Joint labels',
+              onPressed: () => setState(() => labels = !labels),
+              icon: Icon(Icons.label_outline, color: labels ? C.joint : Colors.white54)),
+        ],
+      ),
+      body: SafeArea(
+        child: Column(children: [
+          Expanded(
+            child: InteractiveViewer(
+              maxScale: 6,
+              child: Center(child: PoseFrame(a: widget.a, frame: frame, skeleton: skeleton, labels: labels)),
+            ),
+          ),
+          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            IconButton(onPressed: () => _go(frame - 1), icon: const Icon(Icons.chevron_left, color: Colors.white), tooltip: 'Previous frame'),
+            TextButton(
+                onPressed: off == 0 ? null : () => _go(widget.frame),
+                child: Text('Back to ${widget.title}', style: TextStyle(color: off == 0 ? Colors.white38 : C.joint))),
+            IconButton(onPressed: () => _go(frame + 1), icon: const Icon(Icons.chevron_right, color: Colors.white), tooltip: 'Next frame'),
+          ]),
+          const Text('Pinch to zoom', style: TextStyle(color: Colors.white38, fontSize: 12)),
+          const SizedBox(height: 8),
         ]),
       ),
     );
