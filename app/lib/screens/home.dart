@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../main.dart';
 import '../pipeline.dart';
+import '../brand.dart';
 import '../theme.dart';
 import 'result.dart';
 import 'sessions.dart';
@@ -20,11 +21,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return ListView(padding: EdgeInsets.zero, children: [
-      LeatherPanel(
+      BrandPanel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Text('mov', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: C.paper50)),
-            const Text('x', style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Color(0xFFFF5A1F))),
+            const Wordmark(height: 26, color: C.paper50),
             const Spacer(),
             const Eyebrow('BowlSense V1', color: C.leather100),
           ]),
@@ -34,8 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
           const SizedBox(height: 10),
           const Text('Record one side-on delivery at 240 fps. movx finds Arm Horizontal and Ball Release on the phone, frame by frame.',
               style: TextStyle(fontSize: 13, height: 1.5, color: C.paper100)),
-          const SizedBox(height: 16),
-          const SeamRule(),
         ]),
       ),
       Padding(

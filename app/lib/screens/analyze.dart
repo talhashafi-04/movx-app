@@ -101,12 +101,12 @@ class _GuidePainter extends CustomPainter {
     tp.paint(canvas, Offset(24, y - 18));
     final cam = Offset(s.width / 2, s.height * 0.82);
     canvas.drawLine(cam, Offset(s.width / 2, y + 6), Paint()
-      ..color = C.willow
+      ..color = C.ink300
       ..strokeWidth = 1.5);
     canvas.drawRRect(RRect.fromRectAndRadius(Rect.fromCenter(center: cam, width: 30, height: 16), const Radius.circular(3)),
-        Paint()..color = C.willow);
+        Paint()..color = C.ink300);
     final t2 = TextPainter(
-        text: const TextSpan(text: 'phone, 90° to the run-up', style: TextStyle(color: C.willow, fontSize: 11)),
+        text: const TextSpan(text: 'phone, 90° to the run-up', style: TextStyle(color: C.ink300, fontSize: 11)),
         textDirection: TextDirection.ltr)
       ..layout();
     t2.paint(canvas, Offset(s.width / 2 + 24, cam.dy - 7));

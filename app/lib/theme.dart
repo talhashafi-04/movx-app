@@ -1,25 +1,27 @@
 import 'package:flutter/material.dart';
 
-/// "Leather and scorebook" tokens from the BowlSense UI prototype (tailwind.config.js).
+/// movx brand tokens ("Joint" logo system): ink, paper and the joint orange.
+/// The orange marks the elbow and the angle only; keep it out of pass/fail states.
 class C {
-  static const leather100 = Color(0xFFE8D3CB);
-  static const leather600 = Color(0xFF96372C);
-  static const leather700 = Color(0xFF7A2A22);
-  static const leather800 = Color(0xFF56201B);
-  static const leather900 = Color(0xFF3D1512);
-  static const paper50 = Color(0xFFFBF7EE);
-  static const paper100 = Color(0xFFF4EDDF);
-  static const paper200 = Color(0xFFE8DEC9);
-  static const paper300 = Color(0xFFD6C8AC);
-  static const ink300 = Color(0xFFA89C8D);
-  static const ink500 = Color(0xFF7A6E62);
-  static const ink700 = Color(0xFF4A423A);
-  static const ink900 = Color(0xFF1F1A16);
-  static const seam = Color(0xFFF0E2C8);
-  static const willow = Color(0xFFC8A96A);
-  static const turf = Color(0xFF4E6B44);
-  static const ochre = Color(0xFFA9702A);
-  static const film = Color(0xFF241D18);
+  static const joint = Color(0xFFFF5A1F);
+  static const leather100 = Color(0xFFB9C0CB);   // muted text on ink
+  static const leather600 = Color(0xFF243044);
+  static const leather700 = Color(0xFF121A26);   // primary (ink)
+  static const leather800 = Color(0xFF121A26);
+  static const leather900 = Color(0xFF0B1019);
+  static const paper50 = Color(0xFFF4F5F2);      // ground
+  static const paper100 = Color(0xFFECEDE9);
+  static const paper200 = Color(0xFFE1E3DE);
+  static const paper300 = Color(0xFFCDD0CA);
+  static const ink300 = Color(0xFFA0A6B0);
+  static const ink500 = Color(0xFF687080);
+  static const ink700 = Color(0xFF3A4352);
+  static const ink900 = Color(0xFF121A26);
+  static const seam = Color(0xFF3A4352);
+  static const willow = joint;                    // the bowling arm, i.e. the measured joint
+  static const turf = Color(0xFF2F7D57);         // confident
+  static const ochre = Color(0xFFB7791F);        // check
+  static const film = Color(0xFF0B1019);
 }
 
 ThemeData buildTheme() {
@@ -34,6 +36,7 @@ ThemeData buildTheme() {
       onSurface: C.ink900,
     ),
     scaffoldBackgroundColor: C.paper50,
+    fontFamily: 'HankenGrotesk',
   );
   return base.copyWith(
     appBarTheme: const AppBarTheme(
@@ -99,17 +102,15 @@ class SectionHeading extends StatelessWidget {
       );
 }
 
-/// The oxblood "leather" panel used for the brand header.
-class LeatherPanel extends StatelessWidget {
-  const LeatherPanel({super.key, required this.child});
+/// The ink panel used for the brand header.
+class BrandPanel extends StatelessWidget {
+  const BrandPanel({super.key, required this.child});
   final Widget child;
   @override
   Widget build(BuildContext context) => Container(
         width: double.infinity,
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        decoration: const BoxDecoration(
-          gradient: RadialGradient(center: Alignment(-0.7, -1), radius: 1.4, colors: [Color(0xFF6A2A23), C.leather800]),
-        ),
+        decoration: const BoxDecoration(color: C.ink900),
         child: child,
       );
 }
