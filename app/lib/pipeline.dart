@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'backend.dart';
@@ -65,10 +66,14 @@ class Pipeline extends ChangeNotifier {
   static final Pipeline instance = Pipeline._();
   late final Backend backend;
 
-  static const pass2Models = {
-    'yolo26x-pose_int8w.tflite': 'Accurate (YOLO26x, int8 weights)',
-    'yolo26n-pose.tflite': 'Quick (YOLO26n)',
-  };
+  /// Set at build time with --dart-define=MOVX_CLOUD_URL=... (and MOVX_CLOUD_KEY); empty hides the cloud option.
+  static const cloudUrl = String.fromEnvironment('MOVX_CLOUD_URL');
+
+  static Map<String, String> get pass2Models => {
+        if (cloudUrl.isNotEmpty && !kIsWeb) 'cloud': 'Cloud GPU (YOLO26x, 1280 px)',
+        'yolo26x-pose_int8w.tflite': 'Accurate (YOLO26x, int8 weights)',
+        'yolo26n-pose.tflite': 'Quick (YOLO26n)',
+      };
 
   RunState state = RunState.idle;
   String stage = '';

@@ -64,9 +64,11 @@ class MainActivity : FlutterActivity() {
                     if (running) { result.error("busy", "An analysis is already running", null); return@setMethodCallHandler }
                     val uri = Uri.parse(call.argument<String>("uri")!!)
                     val pass2 = call.argument<String>("pass2Model") ?: DEFAULT_PASS2
+                    val cloudUrl = call.argument<String>("cloudUrl").orEmpty()
+                    val cloud = if (cloudUrl.isNotBlank()) CloudPass(cloudUrl, call.argument<String>("cloudKey").orEmpty()) else null
                     val id = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                     result.success(id)
-                    analyze(uri, id, pass2)
+                    analyze(uri, id, pass2, cloud)
                 }
                 "cancel" -> { cancel = true; result.success(null) }
                 else -> result.notImplemented()
@@ -78,13 +80,13 @@ class MainActivity : FlutterActivity() {
 
     private fun send(method: String, args: Map<String, Any?>) = ui.post { channel.invokeMethod(method, args) }
 
-    private fun analyze(uri: Uri, id: String, pass2: String) {
+    private fun analyze(uri: Uri, id: String, pass2: String, cloud: CloudPass?) {
         cancel = false
         running = true
         val out = File(analysesDir(), id).apply { mkdirs() }
         Thread {
             var lastSent = 0L
-            val analyzer = Analyzer(this, PASS1, pass2, { stage, f ->
+            val analyzer = Analyzer(this, PASS1, pass2, cloud, { stage, f ->
                 val now = System.currentTimeMillis()
                 if (now - lastSent > 150 || f >= 1.0) {
                     lastSent = now

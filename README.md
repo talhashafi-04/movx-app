@@ -35,6 +35,22 @@ MOVX_MODELS=../app/android/app/src/main/assets/models MOVX_WEB=../app/build/web 
 
 Open http://localhost:7860 and upload a clip.
 
+## Cloud GPU pass (optional)
+
+The phone always scans the whole clip itself. With the cloud option it then cuts out the ~150-frame
+delivery window (no re-encode), uploads it, and the cloud runs YOLO26x at 1280 px plus the TCN on a T4.
+If the upload fails the phone measures the window itself with the int8 model.
+
+```bash
+pip install modal && modal setup
+modal secret create movx-api MOVX_API_KEY=<long random string>
+modal deploy server/modal_app.py            # prints the URL
+cd app && flutter build apk --release --target-platform android-arm64 \
+  --dart-define=MOVX_CLOUD_URL=<url> --dart-define=MOVX_CLOUD_KEY=<key>
+```
+
+Without `MOVX_CLOUD_URL` the app hides the option. Server code: `server/gpu_pass.py`, `server/api.py`, `server/modal_app.py`.
+
 ## Brand
 
 `app/tool/make_brand.py` draws the "Joint" mark and regenerates the launcher and web icons.

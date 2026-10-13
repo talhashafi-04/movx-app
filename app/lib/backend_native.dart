@@ -26,7 +26,12 @@ class NativeBackend extends Backend {
   Future<String?> recordVideo() => _ch.invokeMethod<String>('recordVideo');
   @override
   Future<String> analyze(String video, String pass2Model) async =>
-      (await _ch.invokeMethod<String>('analyze', {'uri': video, 'pass2Model': pass2Model}))!;
+      (await _ch.invokeMethod<String>('analyze', {
+        'uri': video,
+        'pass2Model': pass2Model,
+        'cloudUrl': const String.fromEnvironment('MOVX_CLOUD_URL'),
+        'cloudKey': const String.fromEnvironment('MOVX_CLOUD_KEY'),
+      }))!;
   @override
   Future<void> cancel() => _ch.invokeMethod('cancel');
 

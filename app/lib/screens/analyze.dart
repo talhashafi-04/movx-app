@@ -50,6 +50,12 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       ),
       const Text('The whole clip is scanned first with the quick model to find the delivery; the chosen model then measures about 150 frames around it.',
           style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+      if (pass2 == 'cloud')
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text('Uploads about 150 frames of this clip to the movx cloud. Without a connection it measures on the phone instead.',
+              style: TextStyle(fontSize: 12, color: C.leather700, height: 1.4)),
+        ),
     ]);
   }
 }

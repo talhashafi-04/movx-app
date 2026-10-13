@@ -14,6 +14,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -27,12 +28,15 @@ class Cancelled : Exception("cancelled")
  * The V1 two-pass pipeline, all on the phone:
  *  pass 1: small pose model on every frame -> bowler -> TCN -> rough AH/BR
  *  pass 2: big pose model on AH - 60 .. BR + 60 -> bowler -> TCN -> final AH/BR
+ *          (pass2Model "cloud": the window is cut out and measured on the movx cloud GPU,
+ *           falling back to the phone's accurate model if the cloud can't be reached)
  * Writes result.json and the window's frames (frames/00000.jpg ...) into outDir.
  */
 class Analyzer(
     private val context: Context,
     private val pass1Model: String,
     private val pass2Model: String,
+    private val cloud: CloudPass?,
     private val progress: (stage: String, fraction: Double) -> Unit,
     private val cancelled: () -> Boolean,
 ) {
@@ -62,13 +66,15 @@ class Analyzer(
         // ---- pass 1: every frame, small
         val t0 = SystemClock.elapsedRealtime()
         val roughList = ArrayList<FloatArray>()
+        val pts = ArrayList<Long>()
         val pass1Acc: String
         var people1 = 0
         var size1 = ""
         PoseModel(context, env, "models/$pass1Model").use { m ->
             pass1Acc = m.accelerator
-            video.decode(0, -1, PASS1_SIDE) { i, frame ->
+            video.decode(0, -1, PASS1_SIDE) { i, frame, ptsUs ->
                 if (cancelled()) throw Cancelled()
+                pts.add(ptsUs)
                 if (i == 0) size1 = "${frame.width}x${frame.height}"
                 val k = FloatArray(51) { Float.NaN }
                 m.detect(frame).let(PoseDecode::largest)?.let { people1++; it.kpts.copyInto(k) }
@@ -96,24 +102,73 @@ class Analyzer(
         val framesDir = File(outDir, "frames").apply { mkdirs() }
         val fine = FloatArray((we - ws + 1) * 51) { Float.NaN }
         var n = 0
-        val pass2Acc: String
+        var pass2Acc: String
+        var usedModel = pass2Model
+        var cloudEv: Tcn.Events? = null
+        var cloudNote: String? = null
         val size = IntArray(2)
-        PoseModel(context, env, "models/$pass2Model").use { m ->
-            pass2Acc = m.accelerator
-            video.decode(ws, we, SAVE_MAX) { i, frame ->
+        if (pass2Model == CLOUD) {
+            try {
+                val c = cloud ?: throw IOException("no cloud configured in this build")
+                val r = cloudPass(c, video, pts, ws, we, outDir)
+                if (r.has("rejected")) r.getJSONObject("rejected").let {
+                    throw Rejected(it.getString("reason"), it.getString("fix"), diag + " Measured on the cloud GPU.")
+                }
+                val frames = r.getInt("frames")
+                val kp = r.getJSONArray("keypoints")
+                for (idx in 0 until min(kp.length(), fine.size)) if (!kp.isNull(idx)) fine[idx] = kp.getDouble(idx).toFloat()
+                cloudEv = Tcn.Events(r.getInt("ah"), r.getInt("br"),
+                    r.getDouble("ahScore").toFloat(), r.getDouble("brScore").toFloat(),
+                    r.getDouble("ahSpread").toInt(), r.getDouble("brSpread").toInt())
+                // keypoints come in the server's full-resolution pixels; rescaled below to the saved frames
+                size[0] = r.getInt("width"); size[1] = r.getInt("height")
+                n = min(frames, we - ws + 1)
+                usedModel = r.optString("model", "cloud")
+                pass2Acc = "cloud GPU"
+            } catch (e: IOException) {
+                cloudNote = "Cloud unreachable (${e.message}); measured on the phone instead."
+                usedModel = FALLBACK
+                pass2Acc = ""
+            }
+        } else pass2Acc = ""
+
+        if (cloudEv != null) {
+            // keypoints are in; decode the window only to save the replay frames
+            val srcW = size[0].toFloat(); val srcH = size[1].toFloat()
+            var saved = 0
+            video.decode(ws, ws + n - 1, SAVE_MAX) { i, frame, _ ->
                 if (cancelled()) throw Cancelled()
                 val j = i - ws
-                size[0] = frame.width; size[1] = frame.height
-                m.detect(frame).let(PoseDecode::largest)?.kpts?.copyInto(fine, j * 51)
+                if (j == 0) { size[0] = frame.width; size[1] = frame.height }
                 saveJpeg(frame, File(framesDir, "%05d.jpg".format(j)))
                 frame.recycle()
-                n = j + 1
-                progress("Measuring the delivery", n.toDouble() / (we - ws + 1))
+                saved = j + 1
+                progress("Saving the replay", saved.toDouble() / n)
+            }
+            val sx = size[0] / srcW; val sy = size[1] / srcH
+            for (f in 0 until n) for (k in 0 until 17) {
+                val o = f * 51 + k * 3
+                fine[o] *= sx; fine[o + 1] *= sy
+            }
+            n = min(n, saved)
+        } else {
+            PoseModel(context, env, "models/$usedModel").use { m ->
+                pass2Acc = m.accelerator
+                video.decode(ws, we, SAVE_MAX) { i, frame, _ ->
+                    if (cancelled()) throw Cancelled()
+                    val j = i - ws
+                    size[0] = frame.width; size[1] = frame.height
+                    m.detect(frame).let(PoseDecode::largest)?.kpts?.copyInto(fine, j * 51)
+                    saveJpeg(frame, File(framesDir, "%05d.jpg".format(j)))
+                    frame.recycle()
+                    n = j + 1
+                    progress("Measuring the delivery", n.toDouble() / (we - ws + 1))
+                }
             }
         }
         val t2 = SystemClock.elapsedRealtime()
         progress("Finding AH and BR", 0.0)
-        val ev2 = (if (n > 0) events(fine, n) else null)
+        val ev2 = cloudEv ?: (if (n > 0) events(fine, n) else null)
             ?: throw Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
         val armConf = armVisibility(fine, n)
         if (armConf < MIN_ARM_CONF) {
@@ -138,12 +193,30 @@ class Analyzer(
             .put("ahSpread", ev2.ahSpread).put("brSpread", ev2.brSpread)
             .put("roughAh", ev1.ah + 1).put("roughBr", ev1.br + 1)
             .put("armVisibility", armConf)
-            .put("pass1Model", pass1Model).put("pass2Model", pass2Model)
+            .put("pass1Model", pass1Model).put("pass2Model", usedModel)
+            .put("cloudNote", cloudNote ?: JSONObject.NULL)
             .put("pass1Accelerator", pass1Acc).put("pass2Accelerator", pass2Acc)
             .put("pass1Ms", t1 - t0).put("pass2Ms", t2 - t1).put("tcnMs", t3 - t2)
             .put("keypoints", kp)
         File(outDir, "result.json").writeText(res.toString())
         return res
+    }
+
+    /** Cuts frames [ws]..[we] out of the clip without re-encoding and measures them on the cloud GPU. */
+    private fun cloudPass(c: CloudPass, video: VideoFrames, pts: List<Long>, ws: Int, we: Int, outDir: File): JSONObject {
+        progress("Uploading the delivery", 0.0)
+        val cut = File(outDir, "window.mp4")
+        try {
+            val key = video.cut(pts[ws], pts[we], cut)
+            val skip = (0 until ws).count { pts[it] >= key }      // frames between the keyframe and ws
+            return c.run(cut, skip, we - ws + 1, {
+                if (it < 1.0) progress("Uploading the delivery", it) else progress("Measuring on the cloud GPU", 0.5)
+            }, cancelled).also {
+                progress("Measuring on the cloud GPU", 1.0)
+            }
+        } finally {
+            cut.delete()
+        }
     }
 
     private fun events(kpts: FloatArray, t: Int): Tcn.Events? {
@@ -187,5 +260,7 @@ class Analyzer(
         const val SAVE_MAX = 1280
         const val MIN_SCORE = 0.2f
         const val MIN_ARM_CONF = 0.4
+        const val CLOUD = "cloud"
+        const val FALLBACK = "yolo26x-pose_int8w.tflite"
     }
 }
