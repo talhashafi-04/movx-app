@@ -31,6 +31,8 @@ android {
     }
 
     androidResources { noCompress += "tflite" }
+    // Every phone we target is 64-bit ARM; drop LiteRT's other ABIs to keep the download small.
+    packaging { jniLibs { excludes += listOf("lib/armeabi-v7a/**", "lib/x86_64/**", "lib/x86/**") } }
 
     testOptions {
         unitTests.all { test ->
