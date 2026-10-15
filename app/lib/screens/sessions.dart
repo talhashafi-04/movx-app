@@ -33,7 +33,7 @@ class AnalysisRow extends StatelessWidget {
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
               Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: C.ink900)),
               const SizedBox(height: 2),
-              Text('${a.br - a.ah} frames apart', style: const TextStyle(fontSize: 11, color: C.ink500)),
+              Text('${((a.br - a.ah) / 240 * 1000).round()} ms AH to BR', style: const TextStyle(fontSize: 11, color: C.ink500)),
             ]),
             const SizedBox(width: 6),
             const Icon(Icons.chevron_right, color: C.ink300),

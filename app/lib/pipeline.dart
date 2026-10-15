@@ -66,8 +66,8 @@ class Pipeline extends ChangeNotifier {
   late final Backend backend;
 
   static const pass2Models = {
-    'yolo26x-pose_int8w.tflite': 'Accurate (YOLO26x, int8 weights)',
-    'yolo26n-pose.tflite': 'Quick (YOLO26n)',
+    'yolo26x-pose_int8w.tflite': 'Accurate (recommended)',
+    'yolo26n-pose.tflite': 'Quick (less accurate)',
   };
 
   RunState state = RunState.idle;

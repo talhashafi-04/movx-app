@@ -38,7 +38,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       const SizedBox(height: 10),
       OutlinedButton.icon(onPressed: () => _go(p.pickVideo()), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
       const SizedBox(height: 24),
-      const Eyebrow('Pose model for the delivery'),
+      const Eyebrow('Analysis mode'),
       const SizedBox(height: 4),
       RadioGroup<String>(
         groupValue: pass2,
@@ -48,7 +48,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             RadioListTile<String>(value: e.key, title: Text(e.value, style: const TextStyle(fontSize: 14)), contentPadding: EdgeInsets.zero, dense: true),
         ]),
       ),
-      const Text('The whole clip is scanned first with the quick model to find the delivery; the chosen model then measures about 150 frames around it.',
+      const Text('Accurate takes a few minutes on most phones. Quick is good for a first look.',
           style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
     ]);
   }
@@ -128,6 +128,7 @@ class ProcessingScreen extends StatefulWidget {
 class _ProcessingScreenState extends State<ProcessingScreen> {
   final p = Pipeline.instance;
   static const stages = ['Finding the bowler', 'Finding the delivery', 'Measuring the delivery', 'Finding AH and BR'];
+  static const labels = ['Finding the bowler', 'Finding the delivery', 'Tracking the bowling arm', 'Marking arm horizontal and release'];
 
   @override
   void initState() {
@@ -192,7 +193,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(stages[i], style: TextStyle(fontSize: 15, color: i <= current ? C.ink900 : C.ink500)),
+                Text(labels[i], style: TextStyle(fontSize: 15, color: i <= current ? C.ink900 : C.ink500)),
                 if (i == current && p.fraction > 0 && p.fraction < 1) ...[
                   const SizedBox(height: 6),
                   LinearProgressIndicator(value: p.fraction, color: C.leather700, backgroundColor: C.paper200),
@@ -215,10 +216,15 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         Text(p.message ?? 'Something went wrong.', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: C.ink900)),
         const SizedBox(height: 8),
         if (p.fix != null) Text(p.fix!, style: const TextStyle(color: C.ink700, height: 1.5)),
-        if (p.detail != null) ...[
-          const SizedBox(height: 16),
-          SelectableText(p.detail!, style: const TextStyle(color: C.ink500, fontSize: 12, fontFamily: 'monospace')),
-        ],
+        if (p.detail != null)
+          Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: const Text('Details for the team', style: TextStyle(fontSize: 13, color: C.ink500)),
+              children: [SelectableText(p.detail!, style: const TextStyle(color: C.ink500, fontSize: 12, fontFamily: 'monospace'))],
+            ),
+          ),
         if (p.state == RunState.failed)
           const Text('This is a bug, not a problem with your clip. Please share this message with the team.',
               style: TextStyle(color: C.ink700, height: 1.5)),
