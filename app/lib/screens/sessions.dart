@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../pipeline.dart';
+import '../role_widgets.dart';
+import '../store.dart';
 import '../theme.dart';
+import '../widgets.dart';
 import 'result.dart';
 
 String dateLabel(DateTime d) {
@@ -11,9 +14,12 @@ String dateLabel(DateTime d) {
 }
 
 class AnalysisRow extends StatelessWidget {
-  const AnalysisRow(this.a, {super.key, required this.onTap});
+  const AnalysisRow(this.a, {super.key, required this.onTap, this.dateFirst = false});
   final Analysis a;
   final VoidCallback onTap;
+
+  /// Lead with the date instead of the bowler (inside a bowler's own profile).
+  final bool dateFirst;
   @override
   Widget build(BuildContext context) => InkWell(
         onTap: onTap,
@@ -24,10 +30,12 @@ class AnalysisRow extends StatelessWidget {
           child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a.bowler.isEmpty ? a.source : a.bowler,
+                Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900)),
                 const SizedBox(height: 2),
-                Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
+                dateFirst
+                    ? StatusPill(!a.needsCheck)
+                    : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
               ]),
             ),
             Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -52,38 +60,227 @@ class _SessionsScreenState extends State<SessionsScreen> {
   late Future<List<Analysis>> all = Pipeline.instance.list();
   void _refresh() => setState(() => all = Pipeline.instance.list());
 
+  Future<void> _open(Widget page) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+    _refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<Analysis>>(
-      future: all,
-      builder: (context, snap) {
-        final items = snap.data ?? [];
-        final groups = <String, List<Analysis>>{};
-        for (final a in items) {
-          groups.putIfAbsent(dateLabel(a.createdAt).split(',').first, () => []).add(a);
-        }
-        return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
-          const Text('Sessions', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
-          const SizedBox(height: 4),
-          Text('${items.length} deliveries saved on this phone', style: const TextStyle(color: C.ink500)),
-          if (snap.connectionState == ConnectionState.done && items.isEmpty)
-            const Padding(
-              padding: EdgeInsets.only(top: 24),
-              child: Text('Nothing saved yet.', style: TextStyle(color: C.ink500)),
+    return ListenableBuilder(
+      listenable: Store.instance,
+      builder: (context, _) => FutureBuilder<List<Analysis>>(
+        future: all,
+        builder: (context, snap) {
+          final items = snap.data ?? [];
+          final store = Store.instance;
+          final open = store.openSession;
+          final loose = items.where((a) => store.session(a.sessionId) == null).toList();
+          final groups = <String, List<Analysis>>{};
+          for (final a in loose) {
+            groups.putIfAbsent(dateLabel(a.createdAt).split(',').first, () => []).add(a);
+          }
+          return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
+            const Text('Sessions', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
+            const SizedBox(height: 4),
+            Text('${items.length} deliveries saved on this phone', style: const TextStyle(color: C.ink500)),
+            const SizedBox(height: 16),
+            if (open != null)
+              _OpenSessionCard(open, count: items.where((a) => a.sessionId == open.id).length, onTap: () => _open(SessionDetailScreen(session: open)))
+            else
+              OutlinedButton.icon(
+                onPressed: () => startSessionSheet(context),
+                icon: const Icon(Icons.add),
+                label: const Text('Start a net session'),
+              ),
+            for (final s in store.sessions.where((s) => !s.open)) ...[
+              const SizedBox(height: 20),
+              Eyebrow(dateLabel(s.startedAt).split(',').first),
+              const SizedBox(height: 6),
+              const Divider(),
+              _SessionRow(s, items.where((a) => a.sessionId == s.id).toList(), onTap: () => _open(SessionDetailScreen(session: s))),
+            ],
+            if (snap.connectionState == ConnectionState.done && items.isEmpty && store.sessions.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: 24),
+                child: Text('Nothing saved yet.', style: TextStyle(color: C.ink500)),
+              ),
+            for (final g in groups.entries) ...[
+              const SizedBox(height: 20),
+              Eyebrow('${g.key} · not in a session'),
+              const SizedBox(height: 6),
+              const Divider(),
+              for (final a in g.value) AnalysisRow(a, onTap: () => _open(ResultScreen(analysis: a))),
+            ],
+          ]);
+        },
+      ),
+    );
+  }
+}
+
+String sessionTitle(NetSession s) => s.location.isEmpty ? 'Net session' : s.location;
+
+class _OpenSessionCard extends StatelessWidget {
+  const _OpenSessionCard(this.s, {required this.count, required this.onTap});
+  final NetSession s;
+  final int count;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: C.ink900, borderRadius: BorderRadius.circular(10)),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Eyebrow('Session in progress', color: C.leather100),
+                const SizedBox(height: 4),
+                Text(sessionTitle(s), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600, color: C.paper50)),
+                const SizedBox(height: 2),
+                Text('Started ${dateLabel(s.startedAt).split(', ').last} · $count deliver${count == 1 ? 'y' : 'ies'}',
+                    style: const TextStyle(fontSize: 12, color: C.leather100)),
+              ]),
             ),
-          for (final g in groups.entries) ...[
-            const SizedBox(height: 20),
-            Eyebrow(g.key),
-            const SizedBox(height: 6),
-            const Divider(),
-            for (final a in g.value)
-              AnalysisRow(a, onTap: () async {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a)));
-                _refresh();
-              }),
-          ],
-        ]);
-      },
+            TextButton(
+              onPressed: () => Store.instance.endSession(s),
+              style: TextButton.styleFrom(foregroundColor: C.paper50),
+              child: const Text('End'),
+            ),
+          ]),
+        ),
+      );
+}
+
+class _SessionRow extends StatelessWidget {
+  const _SessionRow(this.s, this.items, {required this.onTap});
+  final NetSession s;
+  final List<Analysis> items;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final bowlers = items.map((a) => a.bowler).where((b) => b.isNotEmpty).toSet();
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(sessionTitle(s), style: const TextStyle(fontSize: 14, color: C.ink900)),
+              const SizedBox(height: 2),
+              Text(bowlers.isEmpty ? 'No bowlers' : bowlers.join(', '),
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.ink500)),
+            ]),
+          ),
+          Text('${items.length}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: C.ink900)),
+          const SizedBox(width: 6),
+          const Icon(Icons.chevron_right, color: C.ink300),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Ask where the session is and which phone records it, then start it.
+Future<void> startSessionSheet(BuildContext context) {
+  final loc = TextEditingController();
+  final cam = TextEditingController();
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: C.paper50,
+    builder: (c) => Padding(
+      padding: EdgeInsets.fromLTRB(20, 20, 20, 16 + MediaQuery.of(c).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('Start a net session', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900)),
+        const SizedBox(height: 4),
+        const Text('Deliveries you record until you end it are grouped together.', style: TextStyle(fontSize: 13, color: C.ink500)),
+        const SizedBox(height: 16),
+        TextField(controller: loc, textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Ground or nets', border: OutlineInputBorder())),
+        const SizedBox(height: 12),
+        TextField(controller: cam,
+            decoration: const InputDecoration(labelText: 'Phone used (optional)', hintText: 'e.g. Galaxy S22 Ultra, 240 fps', border: OutlineInputBorder())),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () async {
+            await Store.instance.startSession(location: loc.text.trim(), camera: cam.text.trim());
+            if (c.mounted) Navigator.pop(c);
+          },
+          child: const Text('Start session'),
+        ),
+      ]),
+    ),
+  );
+}
+
+/// One session: where, when, and its deliveries grouped by bowler.
+class SessionDetailScreen extends StatefulWidget {
+  const SessionDetailScreen({super.key, required this.session});
+  final NetSession session;
+  @override
+  State<SessionDetailScreen> createState() => _SessionDetailScreenState();
+}
+
+class _SessionDetailScreenState extends State<SessionDetailScreen> {
+  NetSession get s => widget.session;
+  late Future<List<Analysis>> all = _load();
+  Future<List<Analysis>> _load() async => (await Pipeline.instance.list()).where((a) => a.sessionId == s.id).toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(sessionTitle(s))),
+      body: FutureBuilder<List<Analysis>>(
+        future: all,
+        builder: (context, snap) {
+          final items = snap.data ?? [];
+          final byBowler = <String, List<Analysis>>{};
+          for (final a in items) {
+            byBowler.putIfAbsent(a.bowler.isEmpty ? 'No bowler' : a.bowler, () => []).add(a);
+          }
+          final end = s.endedAt;
+          return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
+            Eyebrow(s.open ? 'In progress' : 'Finished'),
+            const SizedBox(height: 4),
+            Text('${dateLabel(s.startedAt)}${end == null ? '' : ' to ${dateLabel(end).split(', ').last}'}',
+                style: const TextStyle(color: C.ink700)),
+            if (s.camera.isNotEmpty) Text(s.camera, style: const TextStyle(color: C.ink500, fontSize: 13)),
+            const SizedBox(height: 16),
+            StatRow([
+              ('${items.length}', 'deliveries'),
+              ('${byBowler.length}', byBowler.length == 1 ? 'bowler' : 'bowlers'),
+              ('${items.where((a) => a.needsCheck).length}', 'to check'),
+            ]),
+            if (s.open) ...[
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () async {
+                  await Store.instance.endSession(s);
+                  setState(() {});
+                },
+                child: const Text('End session'),
+              ),
+            ],
+            for (final g in byBowler.entries) ...[
+              const SizedBox(height: 20),
+              Eyebrow(g.key),
+              const SizedBox(height: 6),
+              const Divider(),
+              for (final a in g.value)
+                AnalysisRow(a, onTap: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a)));
+                  setState(() => all = _load());
+                }),
+            ],
+          ]);
+        },
+      ),
     );
   }
 }
