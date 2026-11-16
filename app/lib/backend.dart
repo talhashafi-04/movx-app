@@ -18,6 +18,10 @@ abstract class Backend {
   Future<void> save(String id, Map<String, dynamic> json);
   Future<void> delete(String id);
 
+  /// Small JSON documents kept next to the analyses: the account, the squad, sessions and settings.
+  Future<Map<String, dynamic>?> readStore(String name);
+  Future<void> writeStore(String name, Map<String, dynamic> json);
+
   /// The JPEG of frame [index] inside the analysis' delivery window (0 = windowStart).
   ImageProvider frame(String id, int index);
 }

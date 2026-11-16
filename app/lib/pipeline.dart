@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import 'backend.dart';
 import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
+import 'store.dart';
 
 /// One saved analysis: result.json plus the delivery window's frames.
 class Analysis {
@@ -25,11 +26,22 @@ class Analysis {
   double get brScore => (json['brScore'] as num).toDouble();
   int get ahSpread => json['ahSpread'] as int;
   int get brSpread => json['brSpread'] as int;
-  String get bowler => json['bowler'] as String? ?? '';
+  String? get bowlerId => json['bowlerId'] as String?;
+  String? get sessionId => json['sessionId'] as String?;
+  String get bowler => Store.instance.bowler(bowlerId)?.alias ?? json['bowler'] as String? ?? '';
 
-  /// FR12: an event is "Check" when the ensemble is unsure or its 5 models disagree by more than 2 frames.
-  bool get ahConfident => ahScore >= 0.5 && ahSpread <= 2;
-  bool get brConfident => brScore >= 0.5 && brSpread <= 2;
+  /// Dataset bin set by an admin review (FR-M1-03): clean, degraded or reject; null = not reviewed.
+  String? get bin => json['bin'] as String?;
+  bool get reviewed => json['reviewedAt'] != null;
+
+  /// The thresholds this result was judged with (FR-M5-03). Older results use today's settings.
+  double get minScore => (json['minScore'] as num?)?.toDouble() ?? Store.instance.settings.minScore;
+  int get maxSpread => json['maxSpread'] as int? ?? Store.instance.settings.maxSpread;
+
+  /// FR12: an event is "Check" when the ensemble is unsure or its 5 models disagree by more than [maxSpread] frames.
+  bool get ahConfident => ahScore >= minScore && ahSpread <= maxSpread;
+  bool get brConfident => brScore >= minScore && brSpread <= maxSpread;
+  bool get needsCheck => !ahConfident || !brConfident;
 
   late final List<double?> _kp = (json['keypoints'] as List).map((v) => (v as num?)?.toDouble()).toList();
 

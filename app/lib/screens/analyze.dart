@@ -2,8 +2,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../pipeline.dart';
+import '../role_widgets.dart';
+import '../store.dart';
 import '../theme.dart';
 import 'result.dart';
+import 'sessions.dart';
 
 /// Capture setup: record in the app at 240 fps, or import a clip (FR1, FR2, FR4).
 class AnalyzeScreen extends StatefulWidget {
@@ -13,20 +16,74 @@ class AnalyzeScreen extends StatefulWidget {
 }
 
 class _AnalyzeScreenState extends State<AnalyzeScreen> {
-  String pass2 = Pipeline.pass2Models.keys.first;
+  String pass2 = Store.instance.settings.pass2Model;
+  final store = Store.instance;
 
-  Future<void> _go(Future<String?> source) async {
-    final uri = await source;
+  Bowler? get bowler => store.bowler(store.analyzeBowler.value);
+
+  Future<void> _pick() async {
+    final b = await pickBowler(context, needConsent: true, current: bowler?.id);
+    if (b != null) store.analyzeBowler.value = b.id;
+  }
+
+  Future<void> _go(Future<String?> Function() source) async {
+    if (bowler == null) {
+      await _pick();
+      if (bowler == null || !mounted) return;
+    }
+    final uri = await source();
     if (uri == null || !mounted) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => ProcessingScreen(uri: uri, pass2Model: pass2)));
+    await Navigator.push(
+        context,
+        MaterialPageRoute(
+            builder: (_) => ProcessingScreen(uri: uri, pass2Model: pass2, bowlerId: bowler?.id, sessionId: store.openSession?.id)));
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+      listenable: Listenable.merge([store, store.analyzeBowler]), builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     final p = Pipeline.instance;
+    final b = bowler;
+    final open = store.openSession;
     return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
       const Text('Analyze a delivery', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
       const SizedBox(height: 16),
+      const Eyebrow('Bowler'),
+      const SizedBox(height: 6),
+      InkWell(
+        onTap: _pick,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
+          child: Row(children: [
+            if (b != null) BowlerAvatar(b, size: 34) else const Icon(Icons.person_add_alt, color: C.ink500),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(b?.alias ?? 'Choose a bowler', style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.ink900)),
+                Text(b == null ? 'Only bowlers with consent can be recorded' : '${b.armLabel} ${b.styleLabel}',
+                    style: const TextStyle(fontSize: 12, color: C.ink500)),
+              ]),
+            ),
+            Text(b == null ? 'Choose' : 'Change', style: const TextStyle(fontSize: 13, color: C.ink700)),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 8),
+      Row(children: [
+        const Icon(Icons.event_note_outlined, size: 16, color: C.ink500),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(open == null ? 'Not in a session' : 'Session: ${sessionTitle(open)}',
+              style: const TextStyle(fontSize: 12.5, color: C.ink700)),
+        ),
+        if (open == null)
+          TextButton(onPressed: () => startSessionSheet(context), child: const Text('Start session')),
+      ]),
+      const SizedBox(height: 12),
       const _FramingGuide(),
       const SizedBox(height: 16),
       const _Check(Icons.swap_horiz, 'Side-on', 'Phone square to the run-up, on the bowling-arm side'),
@@ -34,9 +91,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       const _Check(Icons.speed, '240 fps', 'Recorded in the app, or the phone\'s slow-motion mode'),
       const _Check(Icons.back_hand_outlined, 'Right-arm bowlers', 'Left-arm actions are not supported yet'),
       const SizedBox(height: 20),
-      FilledButton.icon(onPressed: () => _go(p.recordVideo()), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
+      FilledButton.icon(onPressed: () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
       const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: () => _go(p.pickVideo()), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
+      OutlinedButton.icon(onPressed: () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
       const SizedBox(height: 24),
       const Eyebrow('Analysis mode'),
       const SizedBox(height: 4),
@@ -118,9 +175,10 @@ class _GuidePainter extends CustomPainter {
 
 /// Named stages while the phone works (FR6, FR14), then the result or a rejection (FR13).
 class ProcessingScreen extends StatefulWidget {
-  const ProcessingScreen({super.key, required this.uri, required this.pass2Model});
+  const ProcessingScreen({super.key, required this.uri, required this.pass2Model, this.bowlerId, this.sessionId});
   final String uri;
   final String pass2Model;
+  final String? bowlerId, sessionId;
   @override
   State<ProcessingScreen> createState() => _ProcessingScreenState();
 }
@@ -148,6 +206,15 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
     if (p.state == RunState.done && p.runId != null) {
       final a = await p.load(p.runId!);
       if (!mounted || a == null) return;
+      // Link the result to the bowler and session, and record the thresholds it is judged with (FR-M5-03).
+      final st = Store.instance.settings;
+      a.json
+        ..['bowlerId'] = widget.bowlerId
+        ..['sessionId'] = widget.sessionId
+        ..['minScore'] = st.minScore
+        ..['maxSpread'] = st.maxSpread;
+      await a.save();
+      if (!mounted) return;
       p.state = RunState.idle;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));
       return;

@@ -58,6 +58,27 @@ class NativeBackend extends Backend {
   @override
   Future<void> delete(String id) async => Directory(await _dir(id)).delete(recursive: true);
 
+  Future<File> _store(String name) async {
+    final root = Directory(await _dir(''));
+    if (!await root.exists()) await root.create(recursive: true);
+    return File('${root.path}/.store-$name.json');
+  }
+
+  @override
+  Future<Map<String, dynamic>?> readStore(String name) async {
+    final f = await _store(name);
+    if (!await f.exists()) return null;
+    try {
+      return jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> writeStore(String name, Map<String, dynamic> json) async =>
+      (await _store(name)).writeAsString(jsonEncode(json));
+
   @override
   ImageProvider frame(String id, int index) =>
       FileImage(File('$_root/$id/frames/${index.toString().padLeft(5, '0')}.jpg'));
