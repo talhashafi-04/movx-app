@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../pipeline.dart';
+import '../role_widgets.dart';
+import '../store.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'replay.dart';
@@ -9,9 +11,12 @@ import 'sessions.dart';
 
 /// V1 result: AH and BR frames side by side (FR18), confidence (FR12), one-frame nudges (FR19).
 class ResultScreen extends StatefulWidget {
-  const ResultScreen({super.key, required this.analysis, this.fresh = false});
+  const ResultScreen({super.key, required this.analysis, this.fresh = false, this.review = false});
   final Analysis analysis;
   final bool fresh;
+
+  /// Admin review: confirm AH/BR as dataset labels and sort the clip into a bin (UC5, FR-M1-03).
+  final bool review;
   @override
   State<ResultScreen> createState() => _ResultScreenState();
 }
@@ -45,31 +50,72 @@ class _ResultScreenState extends State<ResultScreen> {
     if (mounted) Navigator.pop(context);
   }
 
-  Future<void> _rename() async {
-    final ctl = TextEditingController(text: a.bowler);
-    final name = await showDialog<String>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Bowler name'),
-        content: TextField(controller: ctl, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. p6 or a name')),
-        actions: [TextButton(onPressed: () => Navigator.pop(c, ctl.text.trim()), child: const Text('Save'))],
-      ),
-    );
-    if (name == null) return;
-    a.json['bowler'] = name;
+  Future<void> _assign() async {
+    final b = await pickBowler(context, current: a.bowlerId);
+    if (b == null) return;
+    a.json
+      ..['bowlerId'] = b.id
+      ..['bowler'] = b.alias;
     await a.save();
     setState(() {});
   }
 
+  late String? bin = a.bin;
+
+  Future<void> _confirm() async {
+    await a.correct(ah: ah, br: br);
+    a.json
+      ..['bin'] = bin
+      ..['reviewedAt'] = DateTime.now().millisecondsSinceEpoch
+      ..['reviewedBy'] = Store.instance.account?.name;
+    await a.save();
+    if (mounted) Navigator.pop(context);
+  }
+
+  Widget _reviewPanel() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SizedBox(height: 24),
+        const SectionHeading('Dataset review', eyebrow: 'Admin'),
+        const SizedBox(height: 6),
+        const Text('Step AH and BR above to the right frames, then sort the clip. Confirmed frames become the label for this clip.',
+            style: TextStyle(fontSize: 13, color: C.ink700, height: 1.45)),
+        const SizedBox(height: 12),
+        SegmentedButton<String>(
+          segments: const [
+            ButtonSegment(value: 'clean', label: Text('Clean')),
+            ButtonSegment(value: 'degraded', label: Text('Degraded')),
+            ButtonSegment(value: 'reject', label: Text('Reject')),
+          ],
+          selected: {?bin},
+          emptySelectionAllowed: true,
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => setState(() => bin = v.firstOrNull),
+        ),
+        const SizedBox(height: 6),
+        const Text('Clean: arm sharp and visible throughout. Degraded: usable, with blur or partial occlusion. Reject: AH or BR not captured, out of focus or too grainy.',
+            style: TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
+        const SizedBox(height: 12),
+        FilledButton(onPressed: bin == null ? null : _confirm, child: const Text('Confirm labels')),
+        if (a.reviewed)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text('Last confirmed by ${a.json['reviewedBy'] ?? 'an admin'} as ${a.bin}.',
+                style: const TextStyle(fontSize: 12, color: C.ink500)),
+          ),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Screening result'), actions: [
-        IconButton(onPressed: _rename, icon: const Icon(Icons.person_outline), tooltip: 'Bowler name'),
+      appBar: AppBar(title: Text(widget.review ? 'Review delivery' : 'Screening result'), actions: [
+        if (!widget.review) IconButton(onPressed: _assign, icon: const Icon(Icons.person_outline), tooltip: 'Assign to bowler'),
         IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline), tooltip: 'Delete'),
       ]),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
-        Eyebrow(a.bowler.isEmpty ? a.source : a.bowler),
+        Row(children: [
+          Expanded(child: Eyebrow(a.bowler.isEmpty ? a.source : a.bowler)),
+          if (a.bowler.isEmpty && !widget.review)
+            TextButton(onPressed: _assign, child: const Text('Assign to bowler')),
+        ]),
         const SizedBox(height: 4),
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
         const SizedBox(height: 16),
@@ -85,7 +131,7 @@ class _ResultScreenState extends State<ResultScreen> {
           const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
               style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
         ],
-        if (dirty) ...[
+        if (widget.review) _reviewPanel() else if (dirty) ...[
           const SizedBox(height: 12),
           FilledButton(onPressed: _save, child: const Text('Save correction')),
         ] else if (a.corrected) ...[
@@ -162,6 +208,8 @@ class DetailsScreen extends StatelessWidget {
         _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
         _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
         _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
+        _row('Thresholds', 'confidence ${(a.minScore * 100).round()}%, model spread ${a.maxSpread} frames'),
+        if (a.bin != null) _row('Dataset bin', a.bin!),
         _row('Scan model', '${a.json['pass1Model']} on ${a.json['pass1Accelerator']}'),
         _row('Pose model', '${a.json['pass2Model']} on ${a.json['pass2Accelerator']}'),
         _row(kIsWeb ? 'Processing time' : 'Time on phone',

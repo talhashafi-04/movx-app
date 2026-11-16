@@ -126,7 +126,9 @@ def get_analysis(aid: str):
 def save_analysis(aid: str, body: dict):
     d = _dir(aid)
     old = json.loads((d / "result.json").read_text())
-    for k in ("correctedAh", "correctedBr", "bowler"):         # the only fields the app edits
+    # the only fields the app edits: corrections, bowler and session links, thresholds, admin review
+    for k in ("correctedAh", "correctedBr", "bowler", "bowlerId", "sessionId", "minScore", "maxSpread",
+              "bin", "reviewedAt", "reviewedBy"):
         if k in body:
             old[k] = body[k]
     (d / "result.json").write_text(json.dumps(old))

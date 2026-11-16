@@ -120,6 +120,22 @@ class WebBackend extends Backend {
   @override
   Future<void> delete(String id) => http.delete(_u('/api/analyses/$id'));
 
+  // The web build keeps the account, squad and settings in this browser only.
+  @override
+  Future<Map<String, dynamic>?> readStore(String name) async {
+    final v = web.window.localStorage.getItem('movx.$name');
+    if (v == null) return null;
+    try {
+      return jsonDecode(v) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> writeStore(String name, Map<String, dynamic> json) async =>
+      web.window.localStorage.setItem('movx.$name', jsonEncode(json));
+
   @override
   ImageProvider frame(String id, int index) =>
       NetworkImage(_u('/api/analyses/$id/frames/${index.toString().padLeft(5, '0')}.jpg').toString());
