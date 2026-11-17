@@ -44,6 +44,7 @@ class PoseFrame extends StatefulWidget {
 class _PoseFrameState extends State<PoseFrame> {
   ImageInfo? _image;
   int? _shown;
+  bool _missing = false;
   ImageStream? _stream;
   ImageStreamListener? _listener;
 
@@ -62,8 +63,12 @@ class _PoseFrameState extends State<PoseFrame> {
       setState(() {
         _image = info;
         _shown = f;
+        _missing = false;
       });
       widget.onShown?.call(f);
+    }, onError: (e, _) {
+      // A server copy whose frames never finished uploading, or no connection.
+      if (mounted && widget.frame == f) setState(() => _missing = true);
     });
     _stream = stream..addListener(_listener!);
   }
@@ -96,6 +101,8 @@ class _PoseFrameState extends State<PoseFrame> {
         color: C.film,
         child: Stack(fit: StackFit.expand, children: [
           if (_image != null) RawImage(image: _image!.image, fit: BoxFit.fill),
+          if (_missing && _image == null)
+            const Center(child: Text('Frame not available', style: TextStyle(color: C.paper200, fontSize: 12))),
           if (widget.skeleton && shown != null)
             CustomPaint(painter: SkeletonPainter(a.keypoints(shown), a.width.toDouble(), a.height.toDouble(), widget.labels)),
           if (widget.tag != null && shown != null)

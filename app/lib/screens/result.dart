@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -8,6 +9,19 @@ import '../theme.dart';
 import '../widgets.dart';
 import 'replay.dart';
 import 'sessions.dart';
+
+/// Opens a delivery. A server copy is fetched in full (keypoints) first.
+Future<void> openAnalysis(BuildContext context, Analysis a, {bool review = false}) async {
+  final Analysis full;
+  try {
+    full = await a.full();
+  } on ApiException catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    return;
+  }
+  if (!context.mounted) return;
+  await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: full, review: review)));
+}
 
 /// V1 result: AH and BR frames side by side (FR18), confidence (FR12), one-frame nudges (FR19).
 class ResultScreen extends StatefulWidget {
@@ -24,21 +38,54 @@ class ResultScreen extends StatefulWidget {
 class _ResultScreenState extends State<ResultScreen> {
   Analysis get a => widget.analysis;
   late int ah = a.ah, br = a.br;
+  bool busy = false;
   bool get dirty => ah != a.ah || br != a.br;
+  bool get coach => Store.instance.account?.role == Role.coach && !widget.review;
+
+  @override
+  void initState() {
+    super.initState();
+    if (coach && !a.remote) Store.instance.addListener(_storeChanged);
+  }
+
+  @override
+  void dispose() {
+    Store.instance.removeListener(_storeChanged);
+    super.dispose();
+  }
+
+  /// The outbox saves upload progress on the phone's copy of the delivery: pick it up here.
+  Future<void> _storeChanged() async {
+    final fresh = await Pipeline.instance.load(a.id);
+    if (fresh == null || !mounted) return;
+    for (final k in ['sync', 'syncError', 'bin', 'reviewedAt', 'reviewedBy']) {
+      a.json[k] = fresh.json[k];
+    }
+    setState(() {});
+  }
+
+  void _toast(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _save() async {
-    await a.correct(ah: ah, br: br);
-    if (!mounted) return;
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Correction saved')));
+    try {
+      await a.correct(ah: ah, br: br);
+      if (!mounted) return;
+      setState(() {});
+      _toast('Correction saved');
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
   }
 
   Future<void> _delete() async {
+    final onServer = a.remote || Store.syncOf(a) != SyncState.local;
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         title: const Text('Delete this delivery?'),
-        content: const Text('The saved frames and results are removed from this phone. This can\'t be undone.'),
+        content: Text(a.remote
+            ? 'The frames, results and any confirmed labels are removed from the team server. This can\'t be undone.'
+            : 'The saved frames and results are removed from this phone${onServer ? ' and from the team server' : ''}. This can\'t be undone.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Delete')),
@@ -46,8 +93,12 @@ class _ResultScreenState extends State<ResultScreen> {
       ),
     );
     if (ok != true) return;
-    await a.delete();
-    if (mounted) Navigator.pop(context);
+    try {
+      await a.delete();
+      if (mounted) Navigator.pop(context);
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    }
   }
 
   Future<void> _assign() async {
@@ -57,27 +108,32 @@ class _ResultScreenState extends State<ResultScreen> {
       ..['bowlerId'] = b.id
       ..['bowler'] = b.alias;
     await a.save();
+    await Store.instance.detailsChanged(a);
     setState(() {});
   }
 
   late String? bin = a.bin;
 
   Future<void> _confirm() async {
-    await a.correct(ah: ah, br: br);
-    a.json
-      ..['bin'] = bin
-      ..['reviewedAt'] = DateTime.now().millisecondsSinceEpoch
-      ..['reviewedBy'] = Store.instance.account?.name;
-    await a.save();
-    if (mounted) Navigator.pop(context);
+    setState(() => busy = true);
+    try {
+      a.json.addAll(await Api.instance.review(a.id, ah: ah, br: br, bin: bin!));
+      if (mounted) Navigator.pop(context);
+    } on ApiException catch (e) {
+      if (mounted) _toast(e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Widget _reviewPanel() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         const SizedBox(height: 24),
         const SectionHeading('Dataset review', eyebrow: 'Admin'),
         const SizedBox(height: 6),
-        const Text('Step AH and BR above to the right frames, then sort the clip. Confirmed frames become the label for this clip.',
-            style: TextStyle(fontSize: 13, color: C.ink700, height: 1.45)),
+        Text(
+            'Recorded by ${a.json['coachName'] ?? 'a coach'}. Step AH and BR above to the right frames, then sort the clip. '
+            'Confirmed frames become the label for this clip.',
+            style: const TextStyle(fontSize: 13, color: C.ink700, height: 1.45)),
         const SizedBox(height: 12),
         SegmentedButton<String>(
           segments: const [
@@ -94,7 +150,7 @@ class _ResultScreenState extends State<ResultScreen> {
         const Text('Clean: arm sharp and visible throughout. Degraded: usable, with blur or partial occlusion. Reject: AH or BR not captured, out of focus or too grainy.',
             style: TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
         const SizedBox(height: 12),
-        FilledButton(onPressed: bin == null ? null : _confirm, child: const Text('Confirm labels')),
+        FilledButton(onPressed: bin == null || busy ? null : _confirm, child: const Text('Confirm labels')),
         if (a.reviewed)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -103,18 +159,106 @@ class _ResultScreenState extends State<ResultScreen> {
           ),
       ]);
 
+  /// Where this delivery lives, and the coach's upload button (FR-M7-02: nothing leaves the phone unasked).
+  Widget _syncCard() => ListenableBuilder(
+        listenable: Store.instance,
+        builder: (context, _) {
+          final store = Store.instance;
+          final state = Store.syncOf(a);
+          final b = store.bowler(a.bowlerId);
+          final frames = a.windowEnd - a.windowStart + 1;
+          final reviewed = a.reviewed ? 'An admin confirmed the labels${a.bin == null ? '' : ' (${a.bin})'}.' : null;
+          final (IconData icon, Color color, String title, String? body) = switch (state) {
+            SyncState.local => (
+                Icons.smartphone_outlined,
+                C.ink700,
+                'Saved on this phone only',
+                'Upload it so it\'s backed up and an admin can confirm the labels. Only the result, the pose points and '
+                    'the $frames frames around the delivery are sent, not the video.'
+              ),
+            SyncState.queued => (
+                Icons.cloud_upload_outlined,
+                C.ink700,
+                store.syncing ? 'Uploading' : 'Waiting to upload',
+                store.syncing ? null : store.syncProblem ?? 'It goes up as soon as the server can be reached.'
+              ),
+            SyncState.uploaded => (
+                Icons.cloud_done_outlined,
+                C.turf,
+                a.remote ? 'On the team server' : 'Uploaded to the team server',
+                reviewed
+              ),
+            SyncState.failed => (Icons.cloud_off_outlined, C.ochre, 'The server refused this upload', a.json['syncError'] as String?),
+          };
+          final blocker = b == null
+              ? 'Assign a bowler to upload it.'
+              : !b.consent
+                  ? 'Record ${b.alias}\'s consent in their profile to upload it.'
+                  : null;
+          return Container(
+            margin: const EdgeInsets.only(top: 16),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.paper300)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 1),
+                  child: state == SyncState.queued && store.syncing
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Icon(icon, size: 19, color: color),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.ink900)),
+                    if (body != null) ...[
+                      const SizedBox(height: 2),
+                      Text(body, style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+                    ],
+                  ]),
+                ),
+              ]),
+              if (state == SyncState.local || state == SyncState.failed) ...[
+                const SizedBox(height: 10),
+                if (blocker != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Text(blocker, style: const TextStyle(fontSize: 12.5, color: C.ochre)),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: blocker == null ? () => store.upload(a) : null,
+                  icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                  label: Text(state == SyncState.failed ? 'Try again' : 'Upload to team server'),
+                ),
+                if (state == SyncState.local)
+                  CheckboxListTile(
+                    value: store.autoUpload,
+                    onChanged: (v) => store.setAutoUpload(v ?? false),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    title: const Text('Upload new deliveries straight after analysis', style: TextStyle(fontSize: 13)),
+                  ),
+              ],
+              if (state == SyncState.queued && !store.syncing)
+                Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: store.sync, child: const Text('Try now'))),
+            ]),
+          );
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
+    final canAssign = coach && !a.remote;
     return Scaffold(
       appBar: AppBar(title: Text(widget.review ? 'Review delivery' : 'Screening result'), actions: [
-        if (!widget.review) IconButton(onPressed: _assign, icon: const Icon(Icons.person_outline), tooltip: 'Assign to bowler'),
+        if (canAssign) IconButton(onPressed: _assign, icon: const Icon(Icons.person_outline), tooltip: 'Assign to bowler'),
         IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline), tooltip: 'Delete'),
       ]),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
         Row(children: [
           Expanded(child: Eyebrow(a.bowler.isEmpty ? a.source : a.bowler)),
-          if (a.bowler.isEmpty && !widget.review)
-            TextButton(onPressed: _assign, child: const Text('Assign to bowler')),
+          if (a.bowler.isEmpty && canAssign) TextButton(onPressed: _assign, child: const Text('Assign to bowler')),
         ]),
         const SizedBox(height: 4),
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
@@ -126,7 +270,7 @@ class _ResultScreenState extends State<ResultScreen> {
         ]),
         const SizedBox(height: 12),
         Text('Arm horizontal to release took ${((br - ah) / 240 * 1000).round()} ms.', style: const TextStyle(color: C.ink700)),
-        if (!a.ahConfident || !a.brConfident) ...[
+        if ((!a.ahConfident || !a.brConfident) && !a.reviewed) ...[
           const SizedBox(height: 4),
           const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
               style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
@@ -136,9 +280,10 @@ class _ResultScreenState extends State<ResultScreen> {
           FilledButton(onPressed: _save, child: const Text('Save correction')),
         ] else if (a.corrected) ...[
           const SizedBox(height: 8),
-          const Text('You corrected these frames by hand.',
-              style: TextStyle(fontSize: 12, color: C.ink500)),
+          Text(a.reviewed ? 'Frames confirmed by an admin.' : 'You corrected these frames by hand.',
+              style: const TextStyle(fontSize: 12, color: C.ink500)),
         ],
+        if (coach) _syncCard(),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReplayScreen(analysis: a, ah: ah, br: br))),
@@ -210,7 +355,8 @@ class DetailsScreen extends StatelessWidget {
         _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
         _row('Thresholds', 'confidence ${(a.minScore * 100).round()}%, model spread ${a.maxSpread} frames'),
         if (a.bin != null) _row('Dataset bin', a.bin!),
-        _row('Scan model', '${a.json['pass1Model']} on ${a.json['pass1Accelerator']}'),
+        if (a.json['pass1Model'] != null) _row('Scan model', '${a.json['pass1Model']} on ${a.json['pass1Accelerator']}'),
+        if (a.json['coachName'] != null) _row('Recorded by', '${a.json['coachName']}'),
         _row('Pose model', '${a.json['pass2Model']} on ${a.json['pass2Accelerator']}'),
         _row(kIsWeb ? 'Processing time' : 'Time on phone',
             p1 is int && p2 is int ? '${secs(p1 + p2)} (scan ${secs(p1)}, measure ${secs(p2)})' : '-'),
