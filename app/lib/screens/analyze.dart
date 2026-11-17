@@ -209,11 +209,15 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
       // Link the result to the bowler and session, and record the thresholds it is judged with (FR-M5-03).
       final st = Store.instance.settings;
       a.json
+        ..['coachId'] = Store.instance.account?.id
         ..['bowlerId'] = widget.bowlerId
         ..['sessionId'] = widget.sessionId
         ..['minScore'] = st.minScore
         ..['maxSpread'] = st.maxSpread;
       await a.save();
+      // The coach chose to upload every delivery after analysis (their standing confirmation, FR-M7-02).
+      final b = Store.instance.bowler(widget.bowlerId);
+      if (Store.instance.autoUpload && b != null && b.consent) await Store.instance.upload(a);
       if (!mounted) return;
       p.state = RunState.idle;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));

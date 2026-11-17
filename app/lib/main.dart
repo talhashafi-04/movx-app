@@ -52,6 +52,7 @@ class _RootState extends State<Root> {
         builder: (context, _) {
           final s = Store.instance;
           if (!s.loaded) return const Scaffold(body: SizedBox.shrink());
+          if (s.account?.mustChangePassword ?? false) return const ChangePasswordScreen();
           return switch (s.account?.role) {
             null => const SignInScreen(),
             Role.admin => const AdminShell(),
@@ -115,7 +116,8 @@ class _ShellState extends State<Shell> {
       const LearnScreen(),
     ];
     return Scaffold(
-      body: SafeArea(child: IndexedStack(index: tab, children: pages)),
+      // Only the open tab is built, so each visit shows fresh data without the hidden tabs loading too.
+      body: SafeArea(child: pages[tab]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: go,

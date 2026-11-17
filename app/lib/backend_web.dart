@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
+import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
@@ -135,6 +136,12 @@ class WebBackend extends Backend {
   @override
   Future<void> writeStore(String name, Map<String, dynamic> json) async =>
       web.window.localStorage.setItem('movx.$name', jsonEncode(json));
+
+  @override
+  Future<Uint8List?> frameBytes(String id, int index) async {
+    final r = await http.get(_u('/api/analyses/$id/frames/${index.toString().padLeft(5, '0')}.jpg'));
+    return r.statusCode == 200 ? r.bodyBytes : null;
+  }
 
   @override
   ImageProvider frame(String id, int index) =>

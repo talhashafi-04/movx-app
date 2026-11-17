@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'api.dart';
+import 'screens/signin.dart';
 import 'store.dart';
 import 'theme.dart';
 
@@ -115,46 +117,108 @@ Future<Bowler?> pickBowler(BuildContext context, {bool needConsent = false, Stri
   );
 }
 
-/// Profile sheet: who is signed in, and a way to switch role.
+/// Account sheet: who is signed in, what is waiting to upload, password and sign out.
 Future<void> showAccountSheet(BuildContext context) {
-  final a = Store.instance.account;
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: C.paper50,
+    isScrollControlled: true,
     builder: (c) => SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
-              child: Icon(a?.role == Role.admin ? Icons.admin_panel_settings_outlined : Icons.person_outline, color: C.ink700),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(a?.name ?? '', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: C.ink900)),
-                Text(
-                    [a?.role == Role.admin ? 'Admin' : 'Coach', if ((a?.academy ?? '').isNotEmpty) a!.academy].join(' · '),
-                    style: const TextStyle(fontSize: 13, color: C.ink500)),
+      child: ListenableBuilder(
+        listenable: Store.instance,
+        builder: (c, _) {
+          final s = Store.instance;
+          final a = s.account;
+          if (a == null) return const SizedBox.shrink();
+          final coach = a.role == Role.coach;
+          final last = s.lastSync;
+          final status = s.syncing
+              ? 'Syncing now'
+              : s.pending > 0
+                  ? '${s.pending} change${s.pending == 1 ? '' : 's'} waiting to upload'
+                  : last == null
+                      ? 'Not synced yet'
+                      : 'Up to date · synced ${shortDate(last)}, ${last.hour.toString().padLeft(2, '0')}:${last.minute.toString().padLeft(2, '0')}';
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
+                  child: Icon(coach ? Icons.person_outline : Icons.admin_panel_settings_outlined, color: C.ink700),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(a.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: C.ink900)),
+                    Text([coach ? 'Coach' : 'Admin', if (a.academy.isNotEmpty) a.academy].join(' · '),
+                        style: const TextStyle(fontSize: 13, color: C.ink500)),
+                    Text(a.email, style: const TextStyle(fontSize: 12, color: C.ink500)),
+                  ]),
+                ),
               ]),
-            ),
-          ]),
-          const SizedBox(height: 16),
-          const Text('Profile kept on this phone. Signing out keeps your squad and deliveries.',
-              style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: () {
-              Navigator.pop(c);
-              Store.instance.signOut();
-            },
-            icon: const Icon(Icons.logout, size: 18),
-            label: const Text('Sign out or switch role'),
-          ),
-        ]),
+              const SizedBox(height: 16),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(s.syncProblem != null ? Icons.cloud_off_outlined : Icons.cloud_done_outlined,
+                    color: s.syncProblem != null ? C.ochre : C.turf),
+                title: Text(status, style: const TextStyle(fontSize: 14)),
+                subtitle: Text(
+                    [if (s.syncProblem != null) s.syncProblem!, 'Server: ${Api.instance.server.replaceFirst(RegExp(r'^https?://'), '')}']
+                        .join('\n'),
+                    style: const TextStyle(fontSize: 12, height: 1.4)),
+                trailing: TextButton(onPressed: s.syncing ? null : s.refresh, child: const Text('Sync now')),
+              ),
+              if (coach)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: s.autoUpload,
+                  onChanged: s.setAutoUpload,
+                  title: const Text('Upload deliveries after analysis', style: TextStyle(fontSize: 14)),
+                  subtitle: const Text('Off: you upload each one from its result.', style: TextStyle(fontSize: 12)),
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.password_outlined, color: C.ink700),
+                title: const Text('Change password', style: TextStyle(fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(c);
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePasswordScreen(forced: false)));
+                },
+              ),
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  if (s.pending > 0) {
+                    final ok = await showDialog<bool>(
+                      context: c,
+                      builder: (d) => AlertDialog(
+                        title: const Text('Sign out with changes waiting?'),
+                        content: Text('${s.pending} change${s.pending == 1 ? ' hasn\'t' : 's haven\'t'} reached the server yet. '
+                            'They are sent the next time you sign in on this phone with the same account.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Stay signed in')),
+                          TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Sign out')),
+                        ],
+                      ),
+                    );
+                    if (ok != true) return;
+                  }
+                  if (c.mounted) Navigator.pop(c);
+                  await s.signOut();
+                },
+                icon: const Icon(Icons.logout, size: 18),
+                label: const Text('Sign out'),
+              ),
+              const SizedBox(height: 6),
+              const Text('Deliveries saved on this phone stay on it after you sign out.',
+                  textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: C.ink500)),
+            ]),
+          );
+        },
       ),
     ),
   );
@@ -167,15 +231,21 @@ class AccountButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final a = Store.instance.account;
     final initial = (a?.name.isNotEmpty ?? false) ? a!.name[0].toUpperCase() : '?';
-    return InkWell(
-      onTap: () => showAccountSheet(context),
-      customBorder: const CircleBorder(),
-      child: Container(
-        width: 32,
-        height: 32,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.leather100.withValues(alpha: 0.6))),
-        child: Text(initial, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.paper50)),
+    return Semantics(
+      button: true,
+      container: true,
+      label: 'Account',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => showAccountSheet(context),
+        customBorder: const CircleBorder(),
+        child: Container(
+          width: 32,
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: C.leather100.withValues(alpha: 0.6))),
+          child: Text(initial, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: C.paper50)),
+        ),
       ),
     );
   }
