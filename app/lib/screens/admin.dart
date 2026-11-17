@@ -8,9 +8,11 @@ import '../store.dart';
 import '../theme.dart';
 import 'result.dart';
 import 'sessions.dart';
+import 'signin.dart';
 
 /// Admin side: the project and data owner (UC5 dataset preparation, FR-M5-03 thresholds, coach accounts).
-/// Everything here is read from and written to the movx server.
+/// With a team server everything here is read from and written to it. On this phone only, the same
+/// screens cover the deliveries saved on the phone.
 class AdminShell extends StatefulWidget {
   const AdminShell({super.key});
   @override
@@ -140,15 +142,18 @@ class AdminOverview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = Store.instance;
+    final phone = store.onPhone;
     return _Fetch<(Map<String, dynamic>, List<Map<String, dynamic>>)>(
       load: () async {
-        final o = Api.instance.overview(), log = Api.instance.audit(limit: 60);
+        final o = store.overview(), log = store.activity();
         return (await o, await log);
       },
       top: RoleHeader(
         eyebrow: 'Admin · ${store.account?.name ?? ''}',
         title: 'Project data',
-        body: 'Every coach\'s uploaded deliveries, what needs a second look, and how the labelled set is growing.',
+        body: phone
+            ? 'The deliveries saved on this phone, what needs a second look, and how the labelled set is growing.'
+            : 'Every coach\'s uploaded deliveries, what needs a second look, and how the labelled set is growing.',
         trailing: const AccountButton(),
       ),
       builder: (context, data, reload) {
@@ -184,24 +189,35 @@ class AdminOverview extends StatelessWidget {
           const SizedBox(height: 10),
           ...bars('bins'),
           const SizedBox(height: 28),
-          SectionHeading('Consent and accounts',
+          SectionHeading(phone ? 'Consent' : 'Consent and accounts',
               eyebrow: 'People', action: TextButton(onPressed: () => go(2), child: const Text('Accounts'))),
           const SizedBox(height: 8),
           const Divider(),
-          _Line(Icons.groups_outlined, '${_plural(o['coachesActive'] as int, 'active coach', 'active coaches')} · ${_plural(o['bowlers'] as int, 'bowler')}',
+          _Line(
+              Icons.groups_outlined,
+              phone
+                  ? '${_plural(o['bowlers'] as int, 'bowler')} on this phone'
+                  : '${_plural(o['coachesActive'] as int, 'active coach', 'active coaches')} · ${_plural(o['bowlers'] as int, 'bowler')}',
               null),
           _Line(Icons.gpp_maybe_outlined,
               noConsent == 0 ? 'Every bowler has consent recorded' : '${_plural(noConsent, 'bowler')} without consent',
-              noConsent == 0 ? null : 'Their deliveries can\'t be uploaded until the coach records consent.',
+              noConsent == 0
+                  ? null
+                  : phone
+                      ? 'They can\'t be recorded until consent is ticked in their profile.'
+                      : 'Their deliveries can\'t be uploaded until the coach records consent.',
               warn: noConsent > 0),
-          _Line(Icons.how_to_reg_outlined,
-              pending == 0 ? 'No coach requests waiting' : '${_plural(pending, 'coach request')} waiting', null,
-              warn: pending > 0, onTap: pending > 0 ? () => go(2) : null),
-          const SizedBox(height: 28),
-          const SectionHeading('Recent activity', eyebrow: 'Audit log'),
-          const SizedBox(height: 8),
-          const Divider(),
-          if (recent.isEmpty)
+          if (!phone)
+            _Line(Icons.how_to_reg_outlined,
+                pending == 0 ? 'No coach requests waiting' : '${_plural(pending, 'coach request')} waiting', null,
+                warn: pending > 0, onTap: pending > 0 ? () => go(2) : null),
+          if (!phone) ...[
+            const SizedBox(height: 28),
+            const SectionHeading('Recent activity', eyebrow: 'Audit log'),
+            const SizedBox(height: 8),
+            const Divider(),
+          ],
+          if (!phone && recent.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 14),
               child: Text('Nothing yet.', style: TextStyle(color: C.ink500)),
@@ -326,10 +342,10 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
 
   static const filters = {'flagged': 'Flagged', 'unreviewed': 'Not reviewed', 'reviewed': 'Confirmed'};
 
-  /// Confirmed labels from the server as CSV (delivery, coach, bowler, AH/BR frames, bin), copied to the clipboard.
+  /// Confirmed labels as CSV (delivery, coach, bowler, AH/BR frames, bin), copied to the clipboard.
   Future<void> _export() async {
     try {
-      final csv = await Api.instance.labelsCsv();
+      final csv = await Store.instance.labelsCsv();
       await Clipboard.setData(ClipboardData(text: csv));
       final rows = csv.trim().split('\n').length - 1;
       if (mounted) _toast(context, '${_plural(rows, 'confirmed label')} copied as CSV');
@@ -343,8 +359,8 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
     return _Fetch<(List<Analysis>, Map<String, dynamic>)>(
       key: ValueKey('$filter$version'),
       load: () async {
-        final items = Api.instance.deliveries(review: filter, limit: 500), o = Api.instance.overview();
-        return ((await items).map((j) => Analysis(j, remote: true)).toList(), await o);
+        final items = Store.instance.teamDeliveries(review: filter), o = Store.instance.overview();
+        return (await items, await o);
       },
       top: _title('Review queue', 'Confirm the AH and BR frames and sort each clip into clean, degraded or reject.',
           action: TextButton.icon(onPressed: _export, icon: const Icon(Icons.copy_all_outlined, size: 18), label: const Text('Export'))),
@@ -371,7 +387,7 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
               child: Text(
-                  filter == 'flagged' ? 'Nothing flagged. Every uploaded delivery passed its checks or has been confirmed.' : 'Nothing here.',
+                  filter == 'flagged' ? 'Nothing flagged. Every delivery passed its checks or has been confirmed.' : 'Nothing here.',
                   style: const TextStyle(color: C.ink500)),
             ),
           for (final a in shown) _row(a),
@@ -449,11 +465,12 @@ class _CoachesScreenState extends State<CoachesScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (Store.instance.onPhone) return const _PhoneAccounts();
     return _Fetch<(List<Map<String, dynamic>>, List<Bowler>)>(
       key: ValueKey(version),
       load: () async {
-        final u = Api.instance.users(), b = Api.instance.bowlers();
-        return (await u, (await b).map(Bowler.fromJson).toList());
+        final u = Api.instance.users(), b = Store.instance.teamBowlers();
+        return (await u, await b);
       },
       top: _title('Accounts', 'Coaches ask for an account in the app. Approve them here, or add one yourself.',
           action: TextButton.icon(onPressed: _add, icon: const Icon(Icons.person_add_alt, size: 18), label: const Text('Add'))),
@@ -492,32 +509,81 @@ class _CoachesScreenState extends State<CoachesScreen> {
           const SizedBox(height: 4),
           const Divider(),
           rows(admins),
-          const SizedBox(height: 28),
-          const SectionHeading('Bowlers without consent', eyebrow: 'Consent'),
-          const SizedBox(height: 4),
-          const Text('Their coach can\'t record or upload their deliveries until consent is ticked in the bowler\'s profile.',
-              style: TextStyle(fontSize: 12.5, color: C.ink500, height: 1.4)),
-          const SizedBox(height: 8),
-          const Divider(),
-          if (noConsent.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 14),
-              child: Text('None. Every bowler on the server has consent recorded.', style: TextStyle(color: C.ink500)),
-            ),
-          for (final b in noConsent)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: BowlerAvatar(b, size: 36),
-              title: Text(b.alias),
-              subtitle: Text(
-                  [if (b.coachName.isNotEmpty) 'Coach ${b.coachName}', if (b.under18) 'under 18, needs a guardian'].join(' · '),
-                  style: const TextStyle(fontSize: 12)),
-              trailing: const ConsentPill(false),
-            ),
+          ..._noConsent(noConsent),
         ];
       },
     );
   }
+}
+
+List<Widget> _noConsent(List<Bowler> noConsent) => [
+      const SizedBox(height: 28),
+      const SectionHeading('Bowlers without consent', eyebrow: 'Consent'),
+      const SizedBox(height: 4),
+      const Text('They can\'t be recorded or uploaded until consent is ticked in the bowler\'s profile.',
+          style: TextStyle(fontSize: 12.5, color: C.ink500, height: 1.4)),
+      const SizedBox(height: 8),
+      const Divider(),
+      if (noConsent.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 14),
+          child: Text('None. Every bowler has consent recorded.', style: TextStyle(color: C.ink500)),
+        ),
+      for (final b in noConsent)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: BowlerAvatar(b, size: 36),
+          title: Text(b.alias),
+          subtitle: Text([if (b.coachName.isNotEmpty) 'Coach ${b.coachName}', if (b.under18) 'under 18, needs a guardian'].join(' · '),
+              style: const TextStyle(fontSize: 12)),
+          trailing: const ConsentPill(false),
+        ),
+    ];
+
+/// On this phone only there is one person and no accounts. A team server gives each coach their own.
+class _PhoneAccounts extends StatelessWidget {
+  const _PhoneAccounts();
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Store.instance,
+        builder: (context, _) => ListView(padding: EdgeInsets.zero, children: [
+          _title('Accounts', 'movx is running on this phone only. There is no sign-in and nothing leaves the phone.'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration:
+                    BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.paper300)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Row(children: [
+                    Icon(Icons.dns_outlined, size: 20, color: C.ink700),
+                    SizedBox(width: 10),
+                    Expanded(
+                        child: Text('Give each coach an account',
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.ink900))),
+                  ]),
+                  const SizedBox(height: 6),
+                  const Text(
+                      'Connect a movx team server to give coaches their own sign-in, collect their uploads in one review '
+                      'queue and set the screening values for every phone.',
+                      style: TextStyle(fontSize: 13, color: C.ink700, height: 1.45)),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => connectTeamServer(context),
+                      icon: const Icon(Icons.link, size: 18),
+                      label: const Text('Connect to a team server'),
+                    ),
+                  ),
+                ]),
+              ),
+              ..._noConsent(Store.instance.bowlers.where((b) => !b.consent).toList()),
+            ]),
+          ),
+        ]),
+      );
 }
 
 class _UserRow extends StatelessWidget {
@@ -755,6 +821,8 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
   late Future<List<Analysis>> all = _load();
 
   Future<List<Analysis>> _load() async {
+    final store = Store.instance;
+    if (store.onPhone) return store.teamDeliveries();
     // Start from what the server has now, in case another admin changed it.
     try {
       final j = await Api.instance.screening();
@@ -769,7 +837,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     } on ApiException {
       // Keep the copy on the phone.
     }
-    return (await Api.instance.deliveries(limit: 1000)).map((j) => Analysis(j, remote: true)).toList();
+    return store.teamDeliveries();
   }
 
   bool get dirty => minScore != st.minScore || maxSpread != st.maxSpread || model != st.pass2Model;
@@ -780,7 +848,10 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     setState(() => busy = true);
     try {
       await Store.instance.saveScreening(minScore: minScore, maxSpread: maxSpread, pass2Model: model);
-      if (mounted) _toast(context, 'Saved. Phones use these values for new results from their next sync.');
+      if (mounted) {
+        _toast(context,
+            Store.instance.onPhone ? 'Saved. New results use these values.' : 'Saved. Phones use these values for new results from their next sync.');
+      }
     } on ApiException catch (e) {
       if (mounted) _toast(context, e.message);
     } finally {
@@ -793,8 +864,10 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
       const Text('Screening settings', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
       const SizedBox(height: 4),
-      const Text('These apply to every coach\'s phone. Each result keeps the values it was judged with, so older results keep their meaning.',
-          style: TextStyle(color: C.ink500, height: 1.4)),
+      Text(
+          '${Store.instance.onPhone ? 'These apply to new results on this phone.' : 'These apply to every coach\'s phone.'} '
+          'Each result keeps the values it was judged with, so older results keep their meaning.',
+          style: const TextStyle(color: C.ink500, height: 1.4)),
       const SizedBox(height: 20),
       const SectionHeading('Event confidence', eyebrow: 'Threshold'),
       const SizedBox(height: 4),
@@ -841,7 +914,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
               const Icon(Icons.insights_outlined, size: 20, color: C.ink700),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('With these values, $n of ${items.length} uploaded deliveries would show Check.',
+                child: Text('With these values, $n of ${items.length} ${Store.instance.onPhone ? 'saved' : 'uploaded'} deliveries would show Check.',
                     style: const TextStyle(fontSize: 13, color: C.ink900)),
               ),
             ]),

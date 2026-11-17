@@ -5,14 +5,23 @@ import '../brand.dart';
 import '../store.dart';
 import '../theme.dart';
 
-/// Sign in with a movx account, or ask for a coach account (an admin approves it).
+/// From phone mode: sign in to a team server. A coach's squad and sessions come along.
+Future<void> connectTeamServer(BuildContext context) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => const SignInScreen(connecting: true)));
+
+/// Start using movx on this phone only, sign in to a team server, or ask for a coach account there.
 class SignInScreen extends StatefulWidget {
-  const SignInScreen({super.key});
+  const SignInScreen({super.key, this.connecting = false});
+
+  /// Opened from phone mode to connect a team server; closes itself once signed in.
+  final bool connecting;
   @override
   State<SignInScreen> createState() => _SignInScreenState();
 }
 
 class _SignInScreenState extends State<SignInScreen> {
+  /// With no team server set up, movx starts on this phone only.
+  late bool onPhone = !widget.connecting && Api.instance.server.isEmpty && Store.instance.signedOutReason == null;
   bool registering = false;
   bool busy = false;
   bool hide = true;
@@ -22,10 +31,22 @@ class _SignInScreenState extends State<SignInScreen> {
   final name = TextEditingController();
   final academy = TextEditingController();
 
-  bool get ready =>
-      email.text.contains('@') && password.text.length >= (registering ? 8 : 1) && (!registering || name.text.trim().isNotEmpty);
+  bool get ready => onPhone
+      ? name.text.trim().isNotEmpty
+      : email.text.contains('@') && password.text.length >= (registering ? 8 : 1) && (!registering || name.text.trim().isNotEmpty);
+
+  void _mode({bool phone = false, bool register = false}) => setState(() {
+        onPhone = phone;
+        registering = register;
+        error = null;
+        notice = null;
+      });
 
   Future<void> _submit() async {
+    if (onPhone) {
+      await Store.instance.startOnPhone(name: name.text, academy: academy.text);
+      return;
+    }
     if (Api.instance.server.isEmpty) {
       await _editServer();
       if (Api.instance.server.isEmpty) return;
@@ -46,6 +67,7 @@ class _SignInScreenState extends State<SignInScreen> {
         });
       } else {
         await Store.instance.signIn(email.text, password.text);
+        if (mounted && widget.connecting) Navigator.pop(context);
       }
     } on ApiException catch (e) {
       if (mounted) setState(() => error = e.message);
@@ -81,25 +103,36 @@ class _SignInScreenState extends State<SignInScreen> {
   Widget build(BuildContext context) {
     final server = Api.instance.server;
     return Scaffold(
+      appBar: widget.connecting ? AppBar(title: const Text('Connect a team server')) : null,
       body: SafeArea(
         child: ListView(padding: EdgeInsets.zero, children: [
           BrandPanel(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Wordmark(height: 26, color: C.paper50),
               const SizedBox(height: 28),
-              Text(registering ? 'Ask for a\ncoach account' : 'Sign in to\nmovx',
+              Text(
+                  onPhone
+                      ? 'Start using\nmovx'
+                      : registering
+                          ? 'Ask for a\ncoach account'
+                          : 'Sign in to\nyour team',
                   style: const TextStyle(fontSize: 34, height: 1.02, fontWeight: FontWeight.w800, color: C.paper50)),
               const SizedBox(height: 10),
               Text(
-                  registering
-                      ? 'An admin approves new coaches. You can sign in once they have.'
-                      : 'Coaches record and review their bowlers. Admins look after the data, the review queue and the screening settings.',
+                  onPhone
+                      ? 'Everything stays on this phone: your squad, sessions and every analysed delivery. No account needed.'
+                      : registering
+                          ? 'An admin approves new coaches. You can sign in once they have.'
+                          : widget.connecting
+                              ? 'Sign in with your account on the team server. A coach\'s squad and sessions move to the account; '
+                                  'deliveries stay on this phone until you upload them.'
+                              : 'Coaches record and review their bowlers. Admins look after the data, the review queue and the screening settings.',
                   style: const TextStyle(fontSize: 13, height: 1.5, color: C.paper100)),
             ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-            child: AutofillGroup(
+            child: onPhone ? _phoneForm() : AutofillGroup(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 if (notice != null) _Note(notice!, Icons.info_outline, C.ink700),
                 if (error != null) _Note(error!, Icons.error_outline, C.ochre),
@@ -154,14 +187,14 @@ class _SignInScreenState extends State<SignInScreen> {
                 ),
                 const SizedBox(height: 8),
                 TextButton(
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                            registering = !registering;
-                            error = null;
-                          }),
+                  onPressed: busy ? null : () => _mode(register: !registering),
                   child: Text(registering ? 'I have an account' : 'New coach? Ask for an account'),
                 ),
+                if (!widget.connecting)
+                  TextButton(
+                    onPressed: busy ? null : () => _mode(phone: true),
+                    child: const Text('No team server? Use movx on this phone only'),
+                  ),
                 const SizedBox(height: 16),
                 const Divider(),
                 InkWell(
@@ -187,6 +220,34 @@ class _SignInScreenState extends State<SignInScreen> {
       ),
     );
   }
+
+  Widget _phoneForm() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        TextField(
+          controller: name,
+          onChanged: (_) => setState(() {}),
+          textCapitalization: TextCapitalization.words,
+          autofillHints: const [AutofillHints.name],
+          decoration: const InputDecoration(labelText: 'Your name', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: academy,
+          textCapitalization: TextCapitalization.words,
+          onSubmitted: (_) => ready ? _submit() : null,
+          decoration: const InputDecoration(labelText: 'Academy or club (optional)', border: OutlineInputBorder()),
+        ),
+        const SizedBox(height: 20),
+        FilledButton(onPressed: ready ? _submit : null, child: const Text('Start on this phone')),
+        const SizedBox(height: 8),
+        TextButton(onPressed: () => _mode(), child: const Text('Have a team server? Sign in')),
+        const SizedBox(height: 16),
+        const Divider(),
+        const SizedBox(height: 8),
+        const Text(
+            'You can connect a team server later from the account menu. Your squad and sessions come along, '
+            'and deliveries upload only when you choose.',
+            style: TextStyle(fontSize: 12, color: C.ink500, height: 1.45)),
+      ]);
 }
 
 class _Note extends StatelessWidget {
