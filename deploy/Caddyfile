@@ -1,0 +1,14 @@
+# Caddy gets and renews the HTTPS certificate for MOVX_DOMAIN by itself (NFR-S1).
+# For a laptop with no domain, set MOVX_DOMAIN to ":80" and put an HTTPS tunnel in front (see README.md):
+# the Android app refuses plain http.
+{$MOVX_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 100MB
+	}
+	reverse_proxy api:8000
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}
