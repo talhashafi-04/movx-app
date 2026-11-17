@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/widgets.dart';
 
 /// Where analyses run and live. On Android it is the on-phone pipeline (MainActivity.kt);
@@ -21,6 +23,9 @@ abstract class Backend {
   /// Small JSON documents kept next to the analyses: the account, the squad, sessions and settings.
   Future<Map<String, dynamic>?> readStore(String name);
   Future<void> writeStore(String name, Map<String, dynamic> json);
+
+  /// The JPEG bytes of frame [index], for uploading; null if missing.
+  Future<Uint8List?> frameBytes(String id, int index);
 
   /// The JPEG of frame [index] inside the analysis' delivery window (0 = windowStart).
   ImageProvider frame(String id, int index);

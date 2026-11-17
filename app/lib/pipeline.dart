@@ -1,13 +1,21 @@
 import 'package:flutter/widgets.dart';
 
+import 'api.dart';
 import 'backend.dart';
 import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
 import 'store.dart';
 
 /// One saved analysis: result.json plus the delivery window's frames.
 class Analysis {
-  Analysis(this.json);
+  Analysis(this.json, {this.remote = false});
   final Map<String, dynamic> json;
+
+  /// Lives on the server only (another phone's, or an admin looking at a coach's delivery).
+  final bool remote;
+
+  /// Remote list rows come without keypoints; [full] fetches them before the result screen opens.
+  bool get hasKeypoints => json['keypoints'] != null;
+  Future<Analysis> full() async => remote && !hasKeypoints ? Analysis(await Api.instance.delivery(id), remote: true) : this;
 
   String get id => json['id'] as String;
   DateTime get createdAt => DateTime.fromMillisecondsSinceEpoch(json['createdAt'] as int);
@@ -43,28 +51,43 @@ class Analysis {
   bool get brConfident => brScore >= minScore && brSpread <= maxSpread;
   bool get needsCheck => !ahConfident || !brConfident;
 
-  late final List<double?> _kp = (json['keypoints'] as List).map((v) => (v as num?)?.toDouble()).toList();
+  late final List<double?> _kp = ((json['keypoints'] as List?) ?? const []).map((v) => (v as num?)?.toDouble()).toList();
 
   /// 17 x (x, y, conf) for an absolute 1-based frame, in original-frame pixels; null when nobody was found.
   List<double?>? keypoints(int frame) {
     final i = frame - windowStart;
-    if (i < 0 || frame > windowEnd) return null;
+    if (i < 0 || frame > windowEnd || _kp.length < i * 51 + 51) return null;
     final k = _kp.sublist(i * 51, i * 51 + 51);
     return k.every((v) => v == null) ? null : k;
   }
 
   /// The still for an absolute 1-based frame inside the window.
-  ImageProvider frameImage(int frame) => Pipeline.instance.backend.frame(id, frame - windowStart);
+  ImageProvider frameImage(int frame) =>
+      remote ? Api.instance.frame(id, frame - windowStart) : Pipeline.instance.backend.frame(id, frame - windowStart);
 
-  Future<void> save() => Pipeline.instance.backend.save(id, json);
+  Future<void> save() async {
+    if (!remote) await Pipeline.instance.backend.save(id, json);
+  }
 
   Future<void> correct({int? ah, int? br}) async {
     if (ah != null) json['correctedAh'] = ah == detectedAh ? null : ah;
     if (br != null) json['correctedBr'] = br == detectedBr ? null : br;
-    await save();
+    if (remote) {
+      await Api.instance.correct(id, json['correctedAh'] as int?, json['correctedBr'] as int?);
+    } else {
+      await save();
+      await Store.instance.correctionChanged(this);
+    }
   }
 
-  Future<void> delete() => Pipeline.instance.backend.delete(id);
+  Future<void> delete() async {
+    if (remote) {
+      await Api.instance.deleteDelivery(id);
+    } else {
+      await Pipeline.instance.backend.delete(id);
+      await Store.instance.deliveryDeleted(this);
+    }
+  }
 }
 
 enum RunState { idle, running, done, rejected, failed, cancelled }

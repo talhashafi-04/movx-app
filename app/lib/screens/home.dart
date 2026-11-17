@@ -16,12 +16,14 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<List<Analysis>> recent = Pipeline.instance.list();
+  late Future<List<Analysis>> recent = Store.instance.deliveries();
 
-  void _refresh() => setState(() => recent = Pipeline.instance.list());
+  void _refresh() => setState(() => recent = Store.instance.deliveries());
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(listenable: Store.instance, builder: (context, _) => _build(context));
+
+  Widget _build(BuildContext context) {
     return ListView(padding: EdgeInsets.zero, children: [
       BrandPanel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -78,7 +80,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 children: [
                   for (final a in items)
                     AnalysisRow(a, onTap: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a)));
+                      await openAnalysis(context, a);
                       _refresh();
                     }),
                 ],

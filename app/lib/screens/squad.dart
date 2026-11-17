@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../api.dart';
 import '../main.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
@@ -17,9 +18,9 @@ class SquadScreen extends StatefulWidget {
 }
 
 class _SquadScreenState extends State<SquadScreen> {
-  late Future<List<Analysis>> all = Pipeline.instance.list();
+  late Future<List<Analysis>> all = Store.instance.deliveries();
 
-  void _refresh() => setState(() => all = Pipeline.instance.list());
+  void _refresh() => setState(() => all = Store.instance.deliveries());
 
   Future<void> _open(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -137,7 +138,8 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Remove ${widget.bowler!.alias}?'),
-        content: const Text('Their deliveries stay on this phone but are no longer linked to a bowler.'),
+        content: const Text('Their uploaded deliveries are deleted from the team server. Copies on this phone stay, '
+            'no longer linked to a bowler.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
@@ -208,7 +210,7 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
                   ? 'A parent or guardian agreed to the bowler being recorded and the clips being kept'
                   : 'The bowler agreed to being recorded and the clips being kept',
               style: const TextStyle(fontSize: 14)),
-          subtitle: const Text('Clips stay on this phone unless you choose to share them.', style: TextStyle(fontSize: 12)),
+          subtitle: const Text('Deliveries stay on this phone until you upload them to the team server.', style: TextStyle(fontSize: 12)),
         ),
         const SizedBox(height: 16),
         TextField(
@@ -237,7 +239,7 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
   bool picking = false;
   final picked = <String>[];
 
-  Future<List<Analysis>> _load() async => (await Pipeline.instance.list()).where((a) => a.bowlerId == b.id).toList();
+  Future<List<Analysis>> _load() async => (await Store.instance.deliveries()).where((a) => a.bowlerId == b.id).toList();
   void _refresh() => setState(() => all = _load());
 
   void _toggle(Analysis a) => setState(() {
@@ -346,16 +348,23 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
                           style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
                     )
                   : AnalysisRow(a, dateFirst: true, onTap: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a)));
+                      await openAnalysis(context, a);
                       _refresh();
                     }),
             if (picking) ...[
               const SizedBox(height: 16),
               FilledButton(
                 onPressed: picked.length == 2
-                    ? () {
-                        final pair = picked.map((id) => items.firstWhere((a) => a.id == id)).toList()
-                          ..sort((x, y) => x.createdAt.compareTo(y.createdAt));
+                    ? () async {
+                        final List<Analysis> pair;
+                        try {
+                          pair = await Future.wait(picked.map((id) => items.firstWhere((a) => a.id == id).full()));
+                        } on ApiException catch (e) {
+                          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+                          return;
+                        }
+                        pair.sort((x, y) => x.createdAt.compareTo(y.createdAt));
+                        if (!context.mounted) return;
                         Navigator.push(context, MaterialPageRoute(builder: (_) => CompareScreen(first: pair[0], second: pair[1])));
                       }
                     : null,

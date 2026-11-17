@@ -21,33 +21,54 @@ class AnalysisRow extends StatelessWidget {
   /// Lead with the date instead of the bowler (inside a bowler's own profile).
   final bool dateFirst;
   @override
-  Widget build(BuildContext context) => InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 64),
-          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
-          child: Row(children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900)),
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        container: true,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+            decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900)),
+                  const SizedBox(height: 2),
+                  dateFirst
+                      ? StatusPill(!a.needsCheck)
+                      : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
+                ]),
+              ),
+              if (_syncIcon(a) case final icon?) ...[
+                icon,
+                const SizedBox(width: 8),
+              ],
+              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: C.ink900)),
                 const SizedBox(height: 2),
-                dateFirst
-                    ? StatusPill(!a.needsCheck)
-                    : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
+                Text('${((a.br - a.ah) / 240 * 1000).round()} ms AH to BR', style: const TextStyle(fontSize: 11, color: C.ink500)),
               ]),
-            ),
-            Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: C.ink900)),
-              const SizedBox(height: 2),
-              Text('${((a.br - a.ah) / 240 * 1000).round()} ms AH to BR', style: const TextStyle(fontSize: 11, color: C.ink500)),
+              const SizedBox(width: 6),
+              const Icon(Icons.chevron_right, color: C.ink300),
             ]),
-            const SizedBox(width: 6),
-            const Icon(Icons.chevron_right, color: C.ink300),
-          ]),
+          ),
         ),
       );
+}
+
+/// Small upload-state mark for a coach's delivery row; nothing for one that only lives on the phone.
+Widget? _syncIcon(Analysis a) {
+  final state = Store.syncOf(a);
+  if (state == SyncState.local) return null;
+  final (IconData icon, Color color, String tip) = switch (state) {
+    SyncState.local => (Icons.smartphone_outlined, C.ink300, 'On this phone'),
+    SyncState.queued => (Icons.cloud_upload_outlined, C.ink300, 'Waiting to upload'),
+    SyncState.uploaded => (Icons.cloud_done_outlined, C.ink300, 'On the team server'),
+    SyncState.failed => (Icons.cloud_off_outlined, C.ochre, 'Upload refused'),
+  };
+  return Tooltip(message: tip, child: Icon(icon, size: 16, color: color));
 }
 
 class SessionsScreen extends StatefulWidget {
@@ -57,8 +78,8 @@ class SessionsScreen extends StatefulWidget {
 }
 
 class _SessionsScreenState extends State<SessionsScreen> {
-  late Future<List<Analysis>> all = Pipeline.instance.list();
-  void _refresh() => setState(() => all = Pipeline.instance.list());
+  late Future<List<Analysis>> all = Store.instance.deliveries();
+  void _refresh() => setState(() => all = Store.instance.deliveries());
 
   Future<void> _open(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -110,7 +131,11 @@ class _SessionsScreenState extends State<SessionsScreen> {
               Eyebrow('${g.key} · not in a session'),
               const SizedBox(height: 6),
               const Divider(),
-              for (final a in g.value) AnalysisRow(a, onTap: () => _open(ResultScreen(analysis: a))),
+              for (final a in g.value)
+                AnalysisRow(a, onTap: () async {
+                  await openAnalysis(context, a);
+                  _refresh();
+                }),
             ],
           ]);
         },
@@ -230,7 +255,7 @@ class SessionDetailScreen extends StatefulWidget {
 class _SessionDetailScreenState extends State<SessionDetailScreen> {
   NetSession get s => widget.session;
   late Future<List<Analysis>> all = _load();
-  Future<List<Analysis>> _load() async => (await Pipeline.instance.list()).where((a) => a.sessionId == s.id).toList();
+  Future<List<Analysis>> _load() async => (await Store.instance.deliveries()).where((a) => a.sessionId == s.id).toList();
 
   @override
   Widget build(BuildContext context) {
@@ -274,7 +299,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen> {
               const Divider(),
               for (final a in g.value)
                 AnalysisRow(a, onTap: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a)));
+                  await openAnalysis(context, a);
                   setState(() => all = _load());
                 }),
             ],

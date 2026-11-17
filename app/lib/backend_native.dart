@@ -80,6 +80,12 @@ class NativeBackend extends Backend {
       (await _store(name)).writeAsString(jsonEncode(json));
 
   @override
+  Future<Uint8List?> frameBytes(String id, int index) async {
+    final f = File('${await _dir(id)}/frames/${index.toString().padLeft(5, '0')}.jpg');
+    return await f.exists() ? f.readAsBytes() : null;
+  }
+
+  @override
   ImageProvider frame(String id, int index) =>
       FileImage(File('$_root/$id/frames/${index.toString().padLeft(5, '0')}.jpg'));
 }

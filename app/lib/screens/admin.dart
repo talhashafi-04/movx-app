@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../api.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -9,6 +10,7 @@ import 'result.dart';
 import 'sessions.dart';
 
 /// Admin side: the project and data owner (UC5 dataset preparation, FR-M5-03 thresholds, coach accounts).
+/// Everything here is read from and written to the movx server.
 class AdminShell extends StatefulWidget {
   const AdminShell({super.key});
   @override
@@ -28,18 +30,19 @@ class _AdminShellState extends State<AdminShell> {
     final pages = [
       AdminOverview(key: ValueKey('o$version'), go: go),
       ReviewQueueScreen(key: ValueKey('r$version')),
-      const CoachesScreen(),
+      CoachesScreen(key: ValueKey('c$version')),
       ScreeningSettingsScreen(key: ValueKey('s$version')),
     ];
     return Scaffold(
-      body: SafeArea(child: IndexedStack(index: tab, children: pages)),
+      // Only the open tab is built, so each visit loads fresh data and the others cost nothing.
+      body: SafeArea(child: pages[tab]),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: go,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.space_dashboard_outlined), selectedIcon: Icon(Icons.space_dashboard), label: 'Overview'),
           NavigationDestination(icon: Icon(Icons.fact_check_outlined), selectedIcon: Icon(Icons.fact_check), label: 'Review'),
-          NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Coaches'),
+          NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Accounts'),
           NavigationDestination(icon: Icon(Icons.tune_outlined), selectedIcon: Icon(Icons.tune), label: 'Settings'),
         ],
       ),
@@ -47,84 +50,212 @@ class _AdminShellState extends State<AdminShell> {
   }
 }
 
-/// Counts, why deliveries get flagged, how the dataset bins fill up, and consent gaps.
-class AdminOverview extends StatefulWidget {
-  const AdminOverview({super.key, required this.go});
-  final ValueChanged<int> go;
+/// Loads [load] from the server and lays out what [builder] makes of it under [top]. Shows a spinner
+/// meanwhile, or the server's error with a way to try again. Pull down to reload.
+class _Fetch<T> extends StatefulWidget {
+  const _Fetch({super.key, required this.load, required this.builder, this.top});
+  final Future<T> Function() load;
+  final List<Widget> Function(BuildContext context, T data, Future<void> Function() reload) builder;
+  final Widget? top;
   @override
-  State<AdminOverview> createState() => _AdminOverviewState();
+  State<_Fetch<T>> createState() => _FetchState<T>();
 }
 
-class _AdminOverviewState extends State<AdminOverview> {
-  late Future<List<Analysis>> all = Pipeline.instance.list();
+class _FetchState<T> extends State<_Fetch<T>> {
+  late Future<T> future = widget.load();
+
+  Future<void> reload() async {
+    final next = widget.load();
+    setState(() => future = next);
+    try {
+      await next;
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<T>(
+        future: future,
+        builder: (context, snap) {
+          final List<Widget> body;
+          if (snap.hasData) {
+            body = widget.builder(context, snap.data as T, reload);
+          } else if (snap.hasError) {
+            final e = snap.error;
+            body = [
+              const SizedBox(height: 12),
+              Icon(e is ApiException && e.offline ? Icons.cloud_off_outlined : Icons.error_outline, color: C.ochre),
+              const SizedBox(height: 8),
+              Text(e is ApiException ? e.message : 'Something went wrong: $e',
+                  textAlign: TextAlign.center, style: const TextStyle(color: C.ink700, height: 1.4)),
+              const SizedBox(height: 8),
+              Center(child: TextButton(onPressed: reload, child: const Text('Try again'))),
+            ];
+          } else {
+            body = const [SizedBox(height: 40), Center(child: CircularProgressIndicator())];
+          }
+          return RefreshIndicator(
+            onRefresh: reload,
+            child: ListView(padding: EdgeInsets.zero, physics: const AlwaysScrollableScrollPhysics(), children: [
+              ?widget.top,
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: body),
+              ),
+            ]),
+          );
+        },
+      );
+}
+
+Widget _title(String title, String sub, {Widget? action}) => Padding(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text(title, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900))),
+          ?action,
+        ]),
+        const SizedBox(height: 4),
+        Text(sub, style: const TextStyle(color: C.ink500, height: 1.4)),
+      ]),
+    );
+
+void _toast(BuildContext context, String text) =>
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+/// Server times without a zone are UTC.
+DateTime _time(Object? v) {
+  final s = v as String;
+  return DateTime.parse(RegExp(r'(Z|[+-]\d\d:?\d\d)$').hasMatch(s) ? s : '${s}Z').toLocal();
+}
+
+String _plural(int n, String one, [String? many]) => '$n ${n == 1 ? one : many ?? '${one}s'}';
+
+// ---------------------------------------------------------------- overview
+
+/// Counts across every coach, why deliveries get flagged, how the dataset bins fill up, and recent activity.
+class AdminOverview extends StatelessWidget {
+  const AdminOverview({super.key, required this.go});
+  final ValueChanged<int> go;
 
   @override
   Widget build(BuildContext context) {
     final store = Store.instance;
-    return FutureBuilder<List<Analysis>>(
-      future: all,
-      builder: (context, snap) {
-        final items = snap.data ?? [];
-        final toReview = items.where((a) => a.needsCheck && !a.reviewed).length;
-        final reviewed = items.where((a) => a.reviewed).length;
-        final ahLow = items.where((a) => a.ahScore < a.minScore).length;
-        final brLow = items.where((a) => a.brScore < a.minScore).length;
-        final spread = items.where((a) => a.ahSpread > a.maxSpread || a.brSpread > a.maxSpread).length;
-        final corrected = items.where((a) => a.corrected).length;
-        final bins = {
-          for (final b in ['clean', 'degraded', 'reject']) b: items.where((a) => a.bin == b).length,
-          'not reviewed': items.where((a) => a.bin == null).length,
-        };
-        final noConsent = store.bowlers.where((b) => !b.consent).toList();
-        final pending = store.coaches.where((c) => c.status == 'pending').length;
-        return ListView(padding: EdgeInsets.zero, children: [
-          RoleHeader(
-            eyebrow: 'Admin · ${store.account?.name ?? ''}',
-            title: 'Project data',
-            body: 'Deliveries saved on this phone, what needs a second look, and how the labelled set is growing.',
-            trailing: const AccountButton(),
+    return _Fetch<(Map<String, dynamic>, List<Map<String, dynamic>>)>(
+      load: () async {
+        final o = Api.instance.overview(), log = Api.instance.audit(limit: 60);
+        return (await o, await log);
+      },
+      top: RoleHeader(
+        eyebrow: 'Admin · ${store.account?.name ?? ''}',
+        title: 'Project data',
+        body: 'Every coach\'s uploaded deliveries, what needs a second look, and how the labelled set is growing.',
+        trailing: const AccountButton(),
+      ),
+      builder: (context, data, reload) {
+        final (o, log) = data;
+        final total = o['deliveries'] as int;
+        final toReview = o['toReview'] as int;
+        final reviewed = o['reviewed'] as int;
+        final noConsent = o['bowlersWithoutConsent'] as int;
+        final pending = o['coachesPending'] as int;
+        List<Widget> bars(String key) => [
+              for (final c in (o[key] as List).cast<Map<String, dynamic>>()) _Bar(c['label'] as String, c['count'] as int, total),
+            ];
+        final recent = log.where((e) => e['action'] != 'user.login').take(12).toList();
+        return [
+          const SizedBox(height: 4),
+          StatRow([
+            ('$total', total == 1 ? 'delivery' : 'deliveries'),
+            ('$toReview', 'to review'),
+            ('$reviewed', reviewed == 1 ? 'label confirmed' : 'labels confirmed'),
+          ]),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: () => go(1),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: Text(toReview == 0 ? 'Open review queue' : 'Review $toReview flagged deliver${toReview == 1 ? 'y' : 'ies'}'),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              StatRow([
-                ('${items.length}', 'deliveries'),
-                ('$toReview', 'to review'),
-                ('$reviewed', reviewed == 1 ? 'label confirmed' : 'labels confirmed'),
+          const SizedBox(height: 28),
+          const SectionHeading('Why deliveries are flagged', eyebrow: 'Check reasons'),
+          const SizedBox(height: 10),
+          ...bars('checkReasons'),
+          const SizedBox(height: 28),
+          const SectionHeading('Dataset bins', eyebrow: 'Labelled set'),
+          const SizedBox(height: 10),
+          ...bars('bins'),
+          const SizedBox(height: 28),
+          SectionHeading('Consent and accounts',
+              eyebrow: 'People', action: TextButton(onPressed: () => go(2), child: const Text('Accounts'))),
+          const SizedBox(height: 8),
+          const Divider(),
+          _Line(Icons.groups_outlined, '${_plural(o['coachesActive'] as int, 'active coach', 'active coaches')} · ${_plural(o['bowlers'] as int, 'bowler')}',
+              null),
+          _Line(Icons.gpp_maybe_outlined,
+              noConsent == 0 ? 'Every bowler has consent recorded' : '${_plural(noConsent, 'bowler')} without consent',
+              noConsent == 0 ? null : 'Their deliveries can\'t be uploaded until the coach records consent.',
+              warn: noConsent > 0),
+          _Line(Icons.how_to_reg_outlined,
+              pending == 0 ? 'No coach requests waiting' : '${_plural(pending, 'coach request')} waiting', null,
+              warn: pending > 0, onTap: pending > 0 ? () => go(2) : null),
+          const SizedBox(height: 28),
+          const SectionHeading('Recent activity', eyebrow: 'Audit log'),
+          const SizedBox(height: 8),
+          const Divider(),
+          if (recent.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Text('Nothing yet.', style: TextStyle(color: C.ink500)),
+            ),
+          for (final e in recent)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper200))),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(
+                  child: Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                          text: (e['userName'] as String? ?? '').isEmpty ? 'Server' : e['userName'] as String,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      TextSpan(text: ' ${_activity(e)}'),
+                    ]),
+                    style: const TextStyle(fontSize: 13, color: C.ink900, height: 1.35),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(dateLabel(_time(e['at'])).split(', ').reversed.join(' · '),
+                    style: const TextStyle(fontSize: 11.5, color: C.ink500)),
               ]),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () => widget.go(1),
-                icon: const Icon(Icons.fact_check_outlined),
-                label: Text(toReview == 0 ? 'Open review queue' : 'Review $toReview flagged deliver${toReview == 1 ? 'y' : 'ies'}'),
-              ),
-              const SizedBox(height: 28),
-              const SectionHeading('Why deliveries are flagged', eyebrow: 'Check reasons'),
-              const SizedBox(height: 10),
-              _Bar('AH confidence below threshold', ahLow, items.length),
-              _Bar('BR confidence below threshold', brLow, items.length),
-              _Bar('Pose models disagree on a frame', spread, items.length),
-              _Bar('Corrected by the coach', corrected, items.length),
-              const SizedBox(height: 28),
-              const SectionHeading('Dataset bins', eyebrow: 'Labelled set'),
-              const SizedBox(height: 10),
-              for (final e in bins.entries) _Bar(e.key[0].toUpperCase() + e.key.substring(1), e.value, items.length),
-              const SizedBox(height: 28),
-              SectionHeading('Consent and accounts', eyebrow: 'People',
-                  action: TextButton(onPressed: () => widget.go(2), child: const Text('Coaches'))),
-              const SizedBox(height: 8),
-              const Divider(),
-              _Line(Icons.gpp_maybe_outlined, noConsent.isEmpty ? 'Every bowler has consent recorded' : '${noConsent.length} bowler${noConsent.length == 1 ? '' : 's'} without consent',
-                  noConsent.isEmpty ? null : noConsent.map((b) => b.alias).join(', '), warn: noConsent.isNotEmpty),
-              _Line(Icons.how_to_reg_outlined, pending == 0 ? 'No coach requests waiting' : '$pending coach request${pending == 1 ? '' : 's'} waiting', null,
-                  warn: pending > 0),
-              const SizedBox(height: 16),
-              const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
-            ]),
-          ),
-        ]);
+            ),
+          const SizedBox(height: 20),
+          const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
+        ];
       },
     );
+  }
+
+  static String _activity(Map<String, dynamic> e) {
+    final d = (e['detail'] as Map?) ?? const {};
+    return switch (e['action']) {
+      'delivery.upload' => 'uploaded a delivery',
+      'delivery.review' => 'confirmed a delivery\'s labels as ${d['bin']}',
+      'delivery.delete' => 'deleted a delivery',
+      'bowler.create' => 'added a bowler',
+      'bowler.consent' => d['consent'] == true ? 'recorded a bowler\'s consent' : 'withdrew a bowler\'s consent',
+      'bowler.delete' => 'removed a bowler and their deliveries',
+      'user.register' => 'asked for a coach account',
+      'user.create' => d['role'] == 'admin' ? 'added an admin account' : 'added a coach account',
+      'user.update' => switch (d['status']) {
+          'active' => 'gave an account access',
+          'disabled' => 'disabled an account',
+          _ => 'changed an account',
+        },
+      'user.reset_password' => 'reset someone\'s password',
+      'user.password_change' => 'changed their password',
+      'settings.screening' => 'changed the screening settings',
+      'user.create_admin_cli' || 'user.promote_admin_cli' => 'set up an admin account',
+      final a => '$a',
+    };
   }
 }
 
@@ -153,29 +284,36 @@ class _Bar extends StatelessWidget {
 }
 
 class _Line extends StatelessWidget {
-  const _Line(this.icon, this.title, this.body, {this.warn = false});
+  const _Line(this.icon, this.title, this.body, {this.warn = false, this.onTap});
   final IconData icon;
   final String title;
   final String? body;
   final bool warn;
+  final VoidCallback? onTap;
   @override
-  Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 20, color: warn ? C.ochre : C.turf),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(title, style: const TextStyle(fontSize: 14, color: C.ink900)),
-              if (body != null) Text(body!, style: const TextStyle(fontSize: 12, color: C.ink500)),
-            ]),
-          ),
-        ]),
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(icon, size: 20, color: warn ? C.ochre : C.turf),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: const TextStyle(fontSize: 14, color: C.ink900)),
+                if (body != null) Text(body!, style: const TextStyle(fontSize: 12, color: C.ink500, height: 1.35)),
+              ]),
+            ),
+            if (onTap != null) const Icon(Icons.chevron_right, color: C.ink300),
+          ]),
+        ),
       );
 }
 
-/// Flagged and unreviewed deliveries. Opening one lets the admin confirm AH/BR and set the bin.
+// ---------------------------------------------------------------- review queue
+
+/// Flagged and unreviewed deliveries from every coach. Opening one lets the admin confirm AH/BR and set the bin.
 class ReviewQueueScreen extends StatefulWidget {
   const ReviewQueueScreen({super.key});
   @override
@@ -183,50 +321,45 @@ class ReviewQueueScreen extends StatefulWidget {
 }
 
 class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
-  late Future<List<Analysis>> all = Pipeline.instance.list();
   String filter = 'flagged';
+  int version = 0;
 
   static const filters = {'flagged': 'Flagged', 'unreviewed': 'Not reviewed', 'reviewed': 'Confirmed'};
 
-  bool _keep(Analysis a) => _keepFor(filter, a);
-  static bool _keepFor(String f, Analysis a) => switch (f) {
-        'flagged' => a.needsCheck && !a.reviewed,
-        'unreviewed' => !a.reviewed,
-        _ => a.reviewed,
-      };
-
-  /// Confirmed labels as CSV, in the same columns as data/labels.csv plus the bin.
-  Future<void> _export(List<Analysis> items) async {
-    final rows = ['clip,bowler,ah_frame,br_frame,bin,reviewed_by'];
-    for (final a in items.where((a) => a.reviewed)) {
-      rows.add([a.id, a.bowler, a.ah, a.br, a.bin ?? '', a.json['reviewedBy'] ?? ''].join(','));
-    }
-    await Clipboard.setData(ClipboardData(text: rows.join('\n')));
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('${rows.length - 1} confirmed label${rows.length == 2 ? '' : 's'} copied as CSV')));
+  /// Confirmed labels from the server as CSV (delivery, coach, bowler, AH/BR frames, bin), copied to the clipboard.
+  Future<void> _export() async {
+    try {
+      final csv = await Api.instance.labelsCsv();
+      await Clipboard.setData(ClipboardData(text: csv));
+      final rows = csv.trim().split('\n').length - 1;
+      if (mounted) _toast(context, '${_plural(rows, 'confirmed label')} copied as CSV');
+    } on ApiException catch (e) {
+      if (mounted) _toast(context, e.message);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<List<Analysis>>(
-      future: all,
-      builder: (context, snap) {
-        final items = snap.data ?? [];
-        final shown = items.where(_keep).toList();
-        return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
-          Row(children: [
-            const Expanded(child: Text('Review queue', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900))),
-            TextButton.icon(onPressed: () => _export(items), icon: const Icon(Icons.copy_all_outlined, size: 18), label: const Text('Export')),
-          ]),
-          const SizedBox(height: 4),
-          const Text('Confirm the AH and BR frames and sort each clip into clean, degraded or reject.', style: TextStyle(color: C.ink500)),
-          const SizedBox(height: 14),
-          Wrap(spacing: 8, children: [
+    return _Fetch<(List<Analysis>, Map<String, dynamic>)>(
+      key: ValueKey('$filter$version'),
+      load: () async {
+        final items = Api.instance.deliveries(review: filter, limit: 500), o = Api.instance.overview();
+        return ((await items).map((j) => Analysis(j, remote: true)).toList(), await o);
+      },
+      top: _title('Review queue', 'Confirm the AH and BR frames and sort each clip into clean, degraded or reject.',
+          action: TextButton.icon(onPressed: _export, icon: const Icon(Icons.copy_all_outlined, size: 18), label: const Text('Export'))),
+      builder: (context, data, reload) {
+        final (shown, o) = data;
+        final counts = {
+          'flagged': o['toReview'] as int,
+          'unreviewed': (o['deliveries'] as int) - (o['reviewed'] as int),
+          'reviewed': o['reviewed'] as int,
+        };
+        return [
+          Wrap(spacing: 8, runSpacing: 4, children: [
             for (final e in filters.entries)
               ChoiceChip(
-                label: Text('${e.value} (${items.where((a) => _keepFor(e.key, a)).length})'),
+                label: Text('${e.value} (${counts[e.key]})'),
                 selected: filter == e.key,
                 showCheckmark: false,
                 onSelected: (_) => setState(() => filter = e.key),
@@ -234,14 +367,15 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
           ]),
           const SizedBox(height: 12),
           const Divider(),
-          if (snap.connectionState == ConnectionState.done && shown.isEmpty)
+          if (shown.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Text(filter == 'flagged' ? 'Nothing flagged. Every delivery passed its checks or has been confirmed.' : 'Nothing here.',
+              child: Text(
+                  filter == 'flagged' ? 'Nothing flagged. Every uploaded delivery passed its checks or has been confirmed.' : 'Nothing here.',
                   style: const TextStyle(color: C.ink500)),
             ),
           for (final a in shown) _row(a),
-        ]);
+        ];
       },
     );
   }
@@ -251,110 +385,196 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
       if (!a.ahConfident) 'AH',
       if (!a.brConfident) 'BR',
     ];
-    return InkWell(
-      onTap: () async {
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, review: true)));
-        setState(() => all = Pipeline.instance.list());
-      },
-      child: Container(
-        constraints: const BoxConstraints(minHeight: 64),
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
-        child: Row(children: [
-          Icon(a.reviewed ? Icons.check_circle : (why.isEmpty ? Icons.radio_button_unchecked : Icons.error_outline),
-              size: 20, color: a.reviewed ? C.turf : (why.isEmpty ? C.ink300 : C.ochre)),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(a.bowler.isEmpty ? 'No bowler' : a.bowler, style: const TextStyle(fontSize: 14, color: C.ink900)),
-              const SizedBox(height: 2),
-              Text(
-                  a.reviewed
-                      ? 'Confirmed · ${a.bin}'
-                      : why.isEmpty
-                          ? dateLabel(a.createdAt)
-                          : 'Check ${why.join(' and ')} · ${dateLabel(a.createdAt)}',
-                  style: TextStyle(fontSize: 12, color: why.isNotEmpty && !a.reviewed ? C.ochre : C.ink500)),
-            ]),
-          ),
-          Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: C.ink900)),
-          const SizedBox(width: 6),
-          const Icon(Icons.chevron_right, color: C.ink300),
-        ]),
+    final coach = a.json['coachName'] as String? ?? '';
+    return Semantics(
+      button: true,
+      container: true,
+      child: InkWell(
+        onTap: () async {
+          await openAnalysis(context, a, review: true);
+          if (mounted) setState(() => version++);
+        },
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
+          child: Row(children: [
+            Icon(a.reviewed ? Icons.check_circle : (why.isEmpty ? Icons.radio_button_unchecked : Icons.error_outline),
+                size: 20, color: a.reviewed ? C.turf : (why.isEmpty ? C.ink300 : C.ochre)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text([if (a.bowler.isNotEmpty) a.bowler else 'No bowler', if (coach.isNotEmpty) coach].join(' · '),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900)),
+                const SizedBox(height: 2),
+                Text(
+                    a.reviewed
+                        ? 'Confirmed · ${a.bin}'
+                        : why.isEmpty
+                            ? dateLabel(a.createdAt)
+                            : 'Check ${why.join(' and ')} · ${dateLabel(a.createdAt)}',
+                    style: TextStyle(fontSize: 12, color: why.isNotEmpty && !a.reviewed ? C.ochre : C.ink500)),
+              ]),
+            ),
+            Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: C.ink900)),
+            const SizedBox(width: 6),
+            const Icon(Icons.chevron_right, color: C.ink300),
+          ]),
+        ),
       ),
     );
   }
 }
 
-/// Coach accounts: approve requests and disable access. Bowlers without consent are listed too.
-class CoachesScreen extends StatelessWidget {
-  const CoachesScreen({super.key});
+// ---------------------------------------------------------------- accounts
 
+/// Accounts: approve coach requests, add coaches or admins, disable access, reset passwords.
+/// Bowlers without consent are listed under their coach.
+class CoachesScreen extends StatefulWidget {
+  const CoachesScreen({super.key});
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Store.instance,
-        builder: (context, _) {
-          final store = Store.instance;
-          final anySample = store.coaches.any((c) => c.sample);
-          return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
-            const Text('Coaches', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
-            const SizedBox(height: 4),
-            Text('${store.coaches.where((c) => c.status == 'active').length} active · ${store.coaches.where((c) => c.status == 'pending').length} waiting',
-                style: const TextStyle(color: C.ink500)),
-            if (anySample) ...[
-              const SizedBox(height: 10),
-              Container(
-                padding: const EdgeInsets.all(10),
-                decoration: BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(8), border: Border.all(color: C.paper300)),
-                child: const Text('Rows marked Sample are placeholders until coach accounts live on the server.',
-                    style: TextStyle(fontSize: 12, color: C.ink700, height: 1.4)),
-              ),
-            ],
-            const SizedBox(height: 14),
-            const Divider(),
-            for (final c in store.coaches) _CoachRow(c),
-            const SizedBox(height: 28),
-            const SectionHeading('Bowlers without consent', eyebrow: 'Consent'),
-            const SizedBox(height: 4),
-            const Text('Coaches can\'t record these bowlers until consent is ticked in the bowler\'s profile.',
-                style: TextStyle(fontSize: 12.5, color: C.ink500)),
-            const SizedBox(height: 8),
-            const Divider(),
-            if (store.bowlers.every((b) => b.consent))
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 14),
-                child: Text('None. Every bowler on this phone has consent recorded.', style: TextStyle(color: C.ink500)),
-              ),
-            for (final b in store.bowlers.where((b) => !b.consent))
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: BowlerAvatar(b, size: 36),
-                title: Text(b.alias),
-                subtitle: Text('${b.armLabel} ${b.styleLabel}${b.under18 ? ' · under 18, needs guardian' : ''}',
-                    style: const TextStyle(fontSize: 12)),
-                trailing: const ConsentPill(false),
-              ),
-          ]);
-        },
-      );
+  State<CoachesScreen> createState() => _CoachesScreenState();
 }
 
-class _CoachRow extends StatelessWidget {
-  const _CoachRow(this.c);
-  final CoachEntry c;
+class _CoachesScreenState extends State<CoachesScreen> {
+  int version = 0;
+  void _reload() => setState(() => version++);
 
-  Future<void> _set(String status) async {
-    c.status = status;
-    await Store.instance.saveCoaches();
+  Future<void> _add() async {
+    final made = await showDialog<(String, String)>(context: context, builder: (_) => const _AddAccountDialog());
+    if (made == null || !mounted) return;
+    _reload();
+    await _showPassword(context, made.$1, made.$2);
   }
 
   @override
   Widget build(BuildContext context) {
-    final (icon, color, word) = switch (c.status) {
+    return _Fetch<(List<Map<String, dynamic>>, List<Bowler>)>(
+      key: ValueKey(version),
+      load: () async {
+        final u = Api.instance.users(), b = Api.instance.bowlers();
+        return (await u, (await b).map(Bowler.fromJson).toList());
+      },
+      top: _title('Accounts', 'Coaches ask for an account in the app. Approve them here, or add one yourself.',
+          action: TextButton.icon(onPressed: _add, icon: const Icon(Icons.person_add_alt, size: 18), label: const Text('Add'))),
+      builder: (context, data, reload) {
+        final (users, bowlers) = data;
+        final pending = users.where((u) => u['status'] == 'pending').toList();
+        final coaches = users.where((u) => u['status'] != 'pending' && u['role'] == 'coach').toList();
+        final admins = users.where((u) => u['status'] != 'pending' && u['role'] == 'admin').toList();
+        final noConsent = bowlers.where((b) => !b.consent).toList();
+        Widget rows(List<Map<String, dynamic>> list) =>
+            Column(children: [for (final u in list) _UserRow(u, onChanged: _reload)]);
+        return [
+          Text(
+              '${_plural(coaches.where((u) => u['status'] == 'active').length, 'active coach', 'active coaches')} · '
+              '${pending.length} waiting · ${_plural(admins.length, 'admin')}',
+              style: const TextStyle(fontSize: 13, color: C.ink700)),
+          if (pending.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            const SectionHeading('Waiting for approval', eyebrow: 'Requests'),
+            const SizedBox(height: 4),
+            const Divider(),
+            rows(pending),
+          ],
+          const SizedBox(height: 20),
+          const SectionHeading('Coaches', eyebrow: 'Record deliveries'),
+          const SizedBox(height: 4),
+          const Divider(),
+          if (coaches.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Text('No coaches yet.', style: TextStyle(color: C.ink500)),
+            ),
+          rows(coaches),
+          const SizedBox(height: 20),
+          const SectionHeading('Admins', eyebrow: 'Look after the data'),
+          const SizedBox(height: 4),
+          const Divider(),
+          rows(admins),
+          const SizedBox(height: 28),
+          const SectionHeading('Bowlers without consent', eyebrow: 'Consent'),
+          const SizedBox(height: 4),
+          const Text('Their coach can\'t record or upload their deliveries until consent is ticked in the bowler\'s profile.',
+              style: TextStyle(fontSize: 12.5, color: C.ink500, height: 1.4)),
+          const SizedBox(height: 8),
+          const Divider(),
+          if (noConsent.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Text('None. Every bowler on the server has consent recorded.', style: TextStyle(color: C.ink500)),
+            ),
+          for (final b in noConsent)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: BowlerAvatar(b, size: 36),
+              title: Text(b.alias),
+              subtitle: Text(
+                  [if (b.coachName.isNotEmpty) 'Coach ${b.coachName}', if (b.under18) 'under 18, needs a guardian'].join(' · '),
+                  style: const TextStyle(fontSize: 12)),
+              trailing: const ConsentPill(false),
+            ),
+        ];
+      },
+    );
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  const _UserRow(this.u, {required this.onChanged});
+  final Map<String, dynamic> u;
+  final VoidCallback onChanged;
+
+  String get id => u['id'] as String;
+  String get name => u['name'] as String;
+  bool get me => Store.instance.account?.id == id;
+
+  Future<void> _act(BuildContext context, String action) async {
+    final api = Api.instance;
+    try {
+      switch (action) {
+        case 'approve' || 'enable':
+          await api.updateUser(id, {'status': 'active'});
+          if (context.mounted) _toast(context, action == 'approve' ? '$name can sign in now' : '$name can sign in again');
+        case 'decline' || 'disable':
+          final ok = await _confirm(
+              context,
+              action == 'decline' ? 'Decline $name\'s request?' : 'Disable $name?',
+              action == 'decline'
+                  ? 'They won\'t be able to sign in. You can enable the account later.'
+                  : 'They are signed out on every phone and can\'t sign in until you enable the account. Their data stays.',
+              action == 'decline' ? 'Decline' : 'Disable');
+          if (!ok) return;
+          await api.updateUser(id, {'status': 'disabled'});
+        case 'reset':
+          final ok = await _confirm(context, 'Reset $name\'s password?',
+              'They are signed out everywhere and get a temporary password, which you pass on to them.', 'Reset');
+          if (!ok) return;
+          final pw = await api.resetPassword(id);
+          if (context.mounted) await _showPassword(context, name, pw);
+      }
+      onChanged();
+    } on ApiException catch (e) {
+      if (context.mounted) _toast(context, e.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final status = u['status'] as String;
+    final (icon, color, word) = switch (status) {
       'pending' => (Icons.hourglass_empty, C.ochre, 'Waiting for approval'),
       'disabled' => (Icons.block, C.ink500, 'Disabled'),
       _ => (Icons.check_circle_outline, C.turf, 'Active'),
     };
+    final academy = u['academy'] as String? ?? '';
+    final last = u['lastLoginAt'];
+    final facts = [
+      word,
+      if (u['role'] == 'coach' && status != 'pending') '${_plural(u['bowlers'] as int? ?? 0, 'bowler')}, ${u['deliveries'] ?? 0} uploaded',
+      if (status == 'pending') 'asked ${shortDate(_time(u['createdAt']))}',
+      if (status == 'active' && last != null) 'last in ${shortDate(_time(last))}',
+    ];
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
       decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
@@ -364,41 +584,36 @@ class _CoachRow extends StatelessWidget {
           height: 40,
           alignment: Alignment.center,
           decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
-          child: Text(c.name.isEmpty ? '?' : c.name[0].toUpperCase(),
-              style: const TextStyle(fontWeight: FontWeight.w700, color: C.ink900)),
+          child: Text(name.isEmpty ? '?' : name[0].toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w700, color: C.ink900)),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Flexible(child: Text(c.name, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.ink900))),
-              if (c.sample) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(border: Border.all(color: C.paper300), borderRadius: BorderRadius.circular(4)),
-                  child: const Text('Sample', style: TextStyle(fontSize: 10, color: C.ink500)),
-                ),
-              ],
-            ]),
-            if (c.academy.isNotEmpty) Text(c.academy, style: const TextStyle(fontSize: 12, color: C.ink500)),
+            Text(me ? '$name (you)' : name,
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.ink900)),
+            Text([u['email'], if (academy.isNotEmpty) academy].join(' · '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: C.ink500)),
             const SizedBox(height: 2),
             Row(children: [
               Icon(icon, size: 13, color: color),
               const SizedBox(width: 4),
-              Text(word, style: TextStyle(fontSize: 12, color: color)),
+              Expanded(
+                child: Text(facts.join(' · '),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: color == C.turf ? C.ink700 : color)),
+              ),
             ]),
           ]),
         ),
-        if (c.status == 'pending')
-          TextButton(onPressed: () => _set('active'), child: const Text('Approve'))
-        else
+        if (status == 'pending') TextButton(onPressed: () => _act(context, 'approve'), child: const Text('Approve')),
+        if (!me)
           PopupMenuButton<String>(
-            tooltip: 'Coach actions',
-            onSelected: _set,
+            tooltip: 'Account actions',
+            onSelected: (a) => _act(context, a),
             itemBuilder: (_) => [
-              if (c.status == 'active') const PopupMenuItem(value: 'disabled', child: Text('Disable access')),
-              if (c.status == 'disabled') const PopupMenuItem(value: 'active', child: Text('Enable access')),
+              if (status == 'pending') const PopupMenuItem(value: 'decline', child: Text('Decline request')),
+              if (status == 'active') const PopupMenuItem(value: 'disable', child: Text('Disable access')),
+              if (status == 'disabled') const PopupMenuItem(value: 'enable', child: Text('Enable access')),
+              if (status != 'pending') const PopupMenuItem(value: 'reset', child: Text('Reset password')),
             ],
           ),
       ]),
@@ -406,7 +621,125 @@ class _CoachRow extends StatelessWidget {
   }
 }
 
-/// Screening thresholds (FR-M5-03) and the default pose model, with a live preview of their effect.
+Future<bool> _confirm(BuildContext context, String title, String body, String yes) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: Text(yes)),
+        ],
+      ),
+    ) ??
+    false;
+
+Future<void> _showPassword(BuildContext context, String name, String pw) => showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (c) => AlertDialog(
+        title: const Text('Temporary password'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('Give this to $name. They pick their own password the first time they sign in. It is not shown again.',
+              style: const TextStyle(height: 1.4)),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(6), border: Border.all(color: C.paper300)),
+            child: SelectableText(pw, style: const TextStyle(fontFamily: 'monospace', fontSize: 17, color: C.ink900)),
+          ),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: pw));
+              if (c.mounted) _toast(c, 'Copied');
+            },
+            child: const Text('Copy'),
+          ),
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Done')),
+        ],
+      ),
+    );
+
+/// Make a coach or admin account. Pops with (name, temporary password).
+class _AddAccountDialog extends StatefulWidget {
+  const _AddAccountDialog();
+  @override
+  State<_AddAccountDialog> createState() => _AddAccountDialogState();
+}
+
+class _AddAccountDialogState extends State<_AddAccountDialog> {
+  final name = TextEditingController();
+  final email = TextEditingController();
+  final academy = TextEditingController();
+  String role = 'coach';
+  bool busy = false;
+  String? error;
+
+  bool get ready => name.text.trim().isNotEmpty && email.text.contains('@') && !busy;
+
+  Future<void> _save() async {
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final pw = await Api.instance.createUser(email: email.text.trim(), name: name.text.trim(), academy: academy.text.trim(), role: role);
+      if (mounted) Navigator.pop(context, (name.text.trim(), pw));
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          error = e.message;
+          busy = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('Add an account'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (error != null)
+              Padding(padding: const EdgeInsets.only(bottom: 10), child: Text(error!, style: const TextStyle(color: C.ochre))),
+            SegmentedButton<String>(
+              segments: const [ButtonSegment(value: 'coach', label: Text('Coach')), ButtonSegment(value: 'admin', label: Text('Admin'))],
+              selected: {role},
+              showSelectedIcon: false,
+              onSelectionChanged: (v) => setState(() => role = v.first),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+                controller: name,
+                textCapitalization: TextCapitalization.words,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Name')),
+            TextField(
+                controller: email,
+                keyboardType: TextInputType.emailAddress,
+                autocorrect: false,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(labelText: 'Email')),
+            if (role == 'coach')
+              TextField(
+                  controller: academy,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(labelText: 'Academy or club (optional)')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: busy ? null : () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: ready ? _save : null, child: const Text('Add')),
+        ],
+      );
+}
+
+// ---------------------------------------------------------------- settings
+
+/// Screening thresholds (FR-M5-03) and the default pose model for every phone, with a preview of their effect.
 class ScreeningSettingsScreen extends StatefulWidget {
   const ScreeningSettingsScreen({super.key});
   @override
@@ -414,26 +747,45 @@ class ScreeningSettingsScreen extends StatefulWidget {
 }
 
 class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
-  final st = Store.instance.settings;
+  ScreeningSettings get st => Store.instance.settings;
   late double minScore = st.minScore;
   late int maxSpread = st.maxSpread;
   late String model = st.pass2Model;
-  late Future<List<Analysis>> all = Pipeline.instance.list();
+  bool busy = false;
+  late Future<List<Analysis>> all = _load();
+
+  Future<List<Analysis>> _load() async {
+    // Start from what the server has now, in case another admin changed it.
+    try {
+      final j = await Api.instance.screening();
+      if (mounted && !dirty) {
+        setState(() {
+          st.read(j);
+          minScore = st.minScore;
+          maxSpread = st.maxSpread;
+          model = st.pass2Model;
+        });
+      }
+    } on ApiException {
+      // Keep the copy on the phone.
+    }
+    return (await Api.instance.deliveries(limit: 1000)).map((j) => Analysis(j, remote: true)).toList();
+  }
 
   bool get dirty => minScore != st.minScore || maxSpread != st.maxSpread || model != st.pass2Model;
 
-  bool _flag(Analysis a) =>
-      a.ahScore < minScore || a.brScore < minScore || a.ahSpread > maxSpread || a.brSpread > maxSpread;
+  bool _flag(Analysis a) => a.ahScore < minScore || a.brScore < minScore || a.ahSpread > maxSpread || a.brSpread > maxSpread;
 
   Future<void> _save() async {
-    st
-      ..minScore = minScore
-      ..maxSpread = maxSpread
-      ..pass2Model = model;
-    await Store.instance.saveSettings();
-    if (!mounted) return;
-    setState(() {});
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Settings saved. New results will use them.')));
+    setState(() => busy = true);
+    try {
+      await Store.instance.saveScreening(minScore: minScore, maxSpread: maxSpread, pass2Model: model);
+      if (mounted) _toast(context, 'Saved. Phones use these values for new results from their next sync.');
+    } on ApiException catch (e) {
+      if (mounted) _toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
@@ -441,33 +793,39 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
       const Text('Screening settings', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
       const SizedBox(height: 4),
-      const Text('Each new result stores the values it was judged with, so older results keep their meaning.',
+      const Text('These apply to every coach\'s phone. Each result keeps the values it was judged with, so older results keep their meaning.',
           style: TextStyle(color: C.ink500, height: 1.4)),
       const SizedBox(height: 20),
       const SectionHeading('Event confidence', eyebrow: 'Threshold'),
       const SizedBox(height: 4),
       Text('AH or BR below ${(minScore * 100).round()}% shows Check.', style: const TextStyle(fontSize: 13, color: C.ink700)),
       Slider(
-        value: minScore,
+        value: minScore.clamp(0.3, 0.9),
         min: 0.3,
         max: 0.9,
         divisions: 12,
         label: '${(minScore * 100).round()}%',
         activeColor: C.ink900,
         inactiveColor: C.paper300,
-        onChanged: (v) => setState(() => minScore = v),
+        onChanged: (v) => setState(() => minScore = double.parse(v.toStringAsFixed(2))),
       ),
       const SizedBox(height: 12),
       const SectionHeading('Model agreement', eyebrow: 'Threshold'),
       const SizedBox(height: 4),
       Row(children: [
         Expanded(
-          child: Text('The five event models may disagree by up to $maxSpread frame${maxSpread == 1 ? '' : 's'}.',
+          child: Text('The five event models may disagree by up to ${_plural(maxSpread, 'frame')}.',
               style: const TextStyle(fontSize: 13, color: C.ink700)),
         ),
-        IconButton(onPressed: maxSpread > 0 ? () => setState(() => maxSpread--) : null, icon: const Icon(Icons.remove_circle_outline)),
+        IconButton(
+            tooltip: 'One frame less',
+            onPressed: maxSpread > 0 ? () => setState(() => maxSpread--) : null,
+            icon: const Icon(Icons.remove_circle_outline)),
         Text('$maxSpread', style: const TextStyle(fontFamily: 'monospace', fontSize: 16)),
-        IconButton(onPressed: maxSpread < 6 ? () => setState(() => maxSpread++) : null, icon: const Icon(Icons.add_circle_outline)),
+        IconButton(
+            tooltip: 'One frame more',
+            onPressed: maxSpread < 6 ? () => setState(() => maxSpread++) : null,
+            icon: const Icon(Icons.add_circle_outline)),
       ]),
       const SizedBox(height: 12),
       FutureBuilder<List<Analysis>>(
@@ -483,7 +841,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
               const Icon(Icons.insights_outlined, size: 20, color: C.ink700),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('With these values, $n of ${items.length} saved deliveries would show Check.',
+                child: Text('With these values, $n of ${items.length} uploaded deliveries would show Check.',
                     style: const TextStyle(fontSize: 13, color: C.ink900)),
               ),
             ]),
@@ -501,10 +859,9 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
             RadioListTile<String>(value: e.key, title: Text(e.value, style: const TextStyle(fontSize: 14)), contentPadding: EdgeInsets.zero, dense: true),
         ]),
       ),
-      const Text('Coaches start with this model and can still switch on the Analyze tab.',
-          style: TextStyle(fontSize: 12, color: C.ink500)),
+      const Text('Coaches start with this model and can still switch on the Analyze tab.', style: TextStyle(fontSize: 12, color: C.ink500)),
       const SizedBox(height: 24),
-      FilledButton(onPressed: dirty ? _save : null, child: const Text('Save settings')),
+      FilledButton(onPressed: dirty && !busy ? _save : null, child: const Text('Save settings')),
       const SizedBox(height: 8),
       TextButton(
         onPressed: () => setState(() {
