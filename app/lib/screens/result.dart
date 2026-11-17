@@ -117,7 +117,7 @@ class _ResultScreenState extends State<ResultScreen> {
   Future<void> _confirm() async {
     setState(() => busy = true);
     try {
-      a.json.addAll(await Api.instance.review(a.id, ah: ah, br: br, bin: bin!));
+      await Store.instance.review(a, ah: ah, br: br, bin: bin!);
       if (mounted) Navigator.pop(context);
     } on ApiException catch (e) {
       if (mounted) _toast(e.message);
@@ -131,7 +131,7 @@ class _ResultScreenState extends State<ResultScreen> {
         const SectionHeading('Dataset review', eyebrow: 'Admin'),
         const SizedBox(height: 6),
         Text(
-            'Recorded by ${a.json['coachName'] ?? 'a coach'}. Step AH and BR above to the right frames, then sort the clip. '
+            '${a.json['coachName'] == null ? '' : 'Recorded by ${a.json['coachName']}. '}Step AH and BR above to the right frames, then sort the clip. '
             'Confirmed frames become the label for this clip.',
             style: const TextStyle(fontSize: 13, color: C.ink700, height: 1.45)),
         const SizedBox(height: 12),
@@ -283,7 +283,7 @@ class _ResultScreenState extends State<ResultScreen> {
           Text(a.reviewed ? 'Frames confirmed by an admin.' : 'You corrected these frames by hand.',
               style: const TextStyle(fontSize: 12, color: C.ink500)),
         ],
-        if (coach) _syncCard(),
+        if (coach && !Store.instance.onPhone) _syncCard(),
         const SizedBox(height: 16),
         OutlinedButton.icon(
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => ReplayScreen(analysis: a, ah: ah, br: br))),

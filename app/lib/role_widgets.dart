@@ -130,6 +130,7 @@ Future<void> showAccountSheet(BuildContext context) {
           final s = Store.instance;
           final a = s.account;
           if (a == null) return const SizedBox.shrink();
+          if (a.onPhone) return _phoneAccount(context, c, a);
           final coach = a.role == Role.coach;
           final last = s.lastSync;
           final status = s.syncing
@@ -221,6 +222,63 @@ Future<void> showAccountSheet(BuildContext context) {
         },
       ),
     ),
+  );
+}
+
+/// Phone mode: one person, no sign-in. Switch between the coach and admin views, or connect a team server.
+Widget _phoneAccount(BuildContext context, BuildContext sheet, Account a) {
+  final coach = a.role == Role.coach;
+  return SingleChildScrollView(
+    padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
+          child: Icon(coach ? Icons.person_outline : Icons.admin_panel_settings_outlined, color: C.ink700),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(a.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: C.ink900)),
+            Text([coach ? 'Coach view' : 'Admin view', if (a.academy.isNotEmpty) a.academy].join(' · '),
+                style: const TextStyle(fontSize: 13, color: C.ink500)),
+          ]),
+        ),
+      ]),
+      const SizedBox(height: 16),
+      const Divider(),
+      const ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.phone_android, color: C.turf),
+        title: Text('On this phone only', style: TextStyle(fontSize: 14)),
+        subtitle: Text('Squad, sessions and every delivery are saved here. Nothing is uploaded.', style: TextStyle(fontSize: 12, height: 1.4)),
+      ),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(coach ? Icons.admin_panel_settings_outlined : Icons.sports_cricket_outlined, color: C.ink700),
+        title: Text(coach ? 'Switch to the admin view' : 'Switch to the coach view', style: const TextStyle(fontSize: 14)),
+        subtitle: Text(coach ? 'Review queue, dataset bins and screening settings' : 'Record and review your bowlers',
+            style: const TextStyle(fontSize: 12)),
+        onTap: () {
+          Navigator.pop(sheet);
+          Store.instance.switchRole(coach ? Role.admin : Role.coach);
+        },
+      ),
+      const SizedBox(height: 12),
+      OutlinedButton.icon(
+        onPressed: () {
+          Navigator.pop(sheet);
+          connectTeamServer(context);
+        },
+        icon: const Icon(Icons.link, size: 18),
+        label: const Text('Connect to a team server'),
+      ),
+      const SizedBox(height: 6),
+      const Text('Gives each coach an account and one shared review queue. Your squad and sessions come along.',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
+    ]),
   );
 }
 

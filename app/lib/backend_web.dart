@@ -109,6 +109,9 @@ class WebBackend extends Backend {
       (jsonDecode((await http.get(_u('/api/analyses'))).body) as List).cast<Map<String, dynamic>>();
 
   @override
+  Future<List<String>> ids() async => [for (final a in await list()) a['id'] as String];
+
+  @override
   Future<Map<String, dynamic>?> load(String id) async {
     final r = await http.get(_u('/api/analyses/$id'));
     return r.statusCode == 200 ? jsonDecode(r.body) as Map<String, dynamic> : null;

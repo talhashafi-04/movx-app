@@ -46,6 +46,16 @@ class NativeBackend extends Backend {
   }
 
   @override
+  Future<List<String>> ids() async {
+    final root = Directory(await _dir(''));
+    if (!await root.exists()) return [];
+    return [
+      await for (final d in root.list())
+        if (d is Directory && await File('${d.path}/result.json').exists()) d.uri.pathSegments.lastWhere((s) => s.isNotEmpty),
+    ];
+  }
+
+  @override
   Future<Map<String, dynamic>?> load(String id) async {
     final f = File('${await _dir(id)}/result.json');
     return await f.exists() ? jsonDecode(await f.readAsString()) as Map<String, dynamic> : null;

@@ -7,7 +7,10 @@ ICC legality ruling.
 - `app/`: Flutter app (Android + web). The Android build runs everything on the phone with LiteRT:
   YOLO26n pose on every frame to find the delivery, then YOLO26x (int8 weights) on the ~150 frames
   around it, then the AH/BR event TCN (`android/.../core/Tcn.kt`, matches the Python model on 27/27 clips).
-- `backend/`: the team server (FastAPI + PostgreSQL): accounts with admin approval, each coach's squad and
+  Without a team server the app runs on the phone only: no sign-in, and the squad, sessions, settings and
+  an index of the deliveries live in a SQLite database on the phone (`app/lib/local_db_native.dart`). One
+  person can switch between the coach and admin views there.
+- `backend/`: the optional team server (FastAPI + PostgreSQL): accounts with admin approval, each coach's squad and
   sessions, deliveries the coach uploads (result, keypoints and the frames around the delivery), the
   admin's review queue and screening settings. Tests in `backend/tests`.
 - `deploy/`: Docker Compose stack for the team server with automatic HTTPS, backups, and
@@ -26,8 +29,12 @@ flutter build apk --release --target-platform android-arm64
 # -> build/app/outputs/flutter-apk/app-release.apk
 ```
 
-Add `--dart-define=MOVX_API=https://your-server` to build the team server's address in; otherwise each
-phone sets it once on the sign-in screen.
+Built like this, the app starts on the phone only. Add `--dart-define=MOVX_API=https://your-server` to
+build a team server's address in, so it opens on the sign-in screen instead; otherwise a phone connects
+later from the account menu (**Connect to a team server**), and a coach's squad and sessions move to their
+account.
+
+Database tests (SQLite, including the move from 1.6/1.7 JSON files): `cd app && flutter test`.
 
 Unit tests (Kotlin TCN and pose decoding against Python fixtures):
 `cd app/android && ./gradlew :app:testDebugUnitTest -Dmovx.fixtures=<fixtures dir>`

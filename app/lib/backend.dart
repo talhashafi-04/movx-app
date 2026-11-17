@@ -16,6 +16,9 @@ abstract class Backend {
   Future<void> cancel();
 
   Future<List<Map<String, dynamic>>> list();
+
+  /// Ids of the saved analyses, without reading them.
+  Future<List<String>> ids();
   Future<Map<String, dynamic>?> load(String id);
   Future<void> save(String id, Map<String, dynamic> json);
   Future<void> delete(String id);
