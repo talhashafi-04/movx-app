@@ -5,7 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
-import 'backend.dart';
+import 'local_db.dart';
 import 'pipeline.dart';
 
 /// Coaches record and review their bowlers; admins look after the data, review queue and settings.
@@ -21,13 +21,24 @@ class Account {
   String get academy => json['academy'] as String? ?? '';
   Role get role => json['role'] == 'admin' ? Role.admin : Role.coach;
   bool get mustChangePassword => json['mustChangePassword'] as bool? ?? false;
+
+  /// Using movx on this phone only, with no team server: no sign-in, nothing leaves the phone.
+  bool get onPhone => json['phone'] == true;
+  static const phoneId = 'phone';
+
+  static Map<String, dynamic> phone({required String name, String academy = '', String role = 'coach'}) =>
+      {'id': phoneId, 'phone': true, 'name': name, 'academy': academy, 'role': role, 'email': ''};
 }
 
 enum Arm { right, left }
 
 enum Style { pace, spin }
 
-DateTime? _date(Object? v) => v == null ? null : DateTime.parse(v as String).toLocal();
+DateTime? _date(Object? v) => switch (v) {
+      null => null,
+      final int ms => DateTime.fromMillisecondsSinceEpoch(ms), // version 1.6 stored milliseconds
+      _ => DateTime.parse(v as String).toLocal(),
+    };
 String? _iso(DateTime? d) => d?.toUtc().toIso8601String();
 
 /// A bowler in the coach's squad (Bowler entity, report Sec. 5.7).
@@ -129,8 +140,9 @@ class ScreeningSettings {
 /// Upload state of a delivery saved on this phone.
 enum SyncState { local, queued, uploaded, failed }
 
-/// Account, squad, sessions and settings: cached on the phone so the app works offline, and kept in step
-/// with the server. Changes go into an outbox that is sent in order whenever the server can be reached.
+/// Account, squad, sessions and settings, kept in the phone's database. On this phone only, that is all.
+/// With a team server they are a cache kept in step with it: changes go into an outbox that is sent in
+/// order whenever the server can be reached.
 class Store extends ChangeNotifier {
   Store._();
   static final Store instance = Store._();
@@ -156,34 +168,42 @@ class Store extends ChangeNotifier {
   /// The bowler the Analyze tab records next; set from a bowler's profile.
   final analyzeBowler = ValueNotifier<String?>(null);
 
-  Backend get _b => Pipeline.instance.backend;
+  LocalDb get _db => Pipeline.instance.db;
   Api get _api => Api.instance;
   Timer? _retry;
 
+  /// True when movx runs on this phone only, with no team server.
+  bool get onPhone => account?.onPhone ?? false;
+
   Future<void> load() async {
     await _api.load();
+    await _db.open();
     _api.onSessionEnded = () {
-      if (account != null) unawaited(signOut(reason: 'Your session ended. Sign in again.'));
+      if (account != null && !onPhone) unawaited(signOut(reason: 'Your session ended. Sign in again.'));
     };
-    final acc = await _b.readStore('account');
-    account = acc == null || acc['id'] == null || !_api.signedIn ? null : Account(acc);
-    final squad = await _b.readStore('squad');
+    var acc = await _db.doc('account');
+    // Version 1.6 kept a profile (name and role) on the phone before there were accounts.
+    if (acc != null && acc['id'] == null && acc['name'] != null) {
+      acc = Account.phone(name: acc['name'] as String, academy: acc['academy'] as String? ?? '', role: acc['role'] == 'admin' ? 'admin' : 'coach');
+      await _db.putDoc('account', acc);
+      await _db.putDoc('owner', {'id': Account.phoneId});
+    }
+    account = acc == null || acc['id'] == null || (acc['phone'] != true && !_api.signedIn) ? null : Account(acc);
     bowlers
       ..clear()
-      ..addAll(((squad?['bowlers'] as List?) ?? []).map((e) => Bowler.fromJson(e as Map<String, dynamic>)));
+      ..addAll((await _db.bowlers()).map(Bowler.fromJson));
     sessions
       ..clear()
-      ..addAll(((squad?['sessions'] as List?) ?? []).map((e) => NetSession.fromJson(e as Map<String, dynamic>)));
-    settings.read(await _b.readStore('settings'));
-    final prefs = await _b.readStore('prefs');
-    autoUpload = prefs?['autoUpload'] as bool? ?? false;
-    final ob = await _b.readStore('outbox');
+      ..addAll((await _db.sessions()).map(NetSession.fromJson));
+    settings.read(await _db.doc('settings'));
+    autoUpload = (await _db.doc('prefs'))?['autoUpload'] as bool? ?? false;
     _outbox
       ..clear()
-      ..addAll(((ob?['ops'] as List?) ?? []).cast<Map<String, dynamic>>());
+      ..addAll(await _db.outbox());
+    if (onPhone) await _claimUnowned();
     loaded = true;
     notifyListeners();
-    if (account != null) unawaited(refresh());
+    if (account != null && !onPhone) unawaited(refresh());
   }
 
   static final _rng = Random.secure();
@@ -197,28 +217,87 @@ class Store extends ChangeNotifier {
 
   // ---- account
 
+  /// Use movx on this phone only. Brings back the squad from the last time, if there was one.
+  Future<void> startOnPhone({required String name, String academy = ''}) async {
+    await _takeOver(Account.phoneId);
+    account = Account(Account.phone(name: name.trim(), academy: academy.trim()));
+    await _db.putDoc('account', account!.json);
+    await _claimUnowned();
+    signedOutReason = null;
+    notifyListeners();
+  }
+
+  /// On this phone only, one person can switch between the coach and admin views.
+  Future<void> switchRole(Role role) async {
+    account = Account({...account!.json, 'role': role.name});
+    await _db.putDoc('account', account!.json);
+    notifyListeners();
+  }
+
+  /// Signing in to a team server. A coach who used movx on this phone first takes their squad and
+  /// sessions along (they upload in the background); deliveries stay on the phone until uploaded.
   Future<void> signIn(String email, String password) async {
     final user = await _api.login(email.trim(), password);
     signedOutReason = null;
-    final previous = (await _b.readStore('account'))?['id'];
-    if (previous != null && previous != user['id']) {
-      // A different person on this phone: don't show them the last account's squad.
-      bowlers.clear();
-      sessions.clear();
-      _outbox.clear();
-      await _saveSquad();
+    final next = Account(user);
+    if (await _owner() == Account.phoneId && next.role == Role.coach) {
+      for (final b in bowlers) {
+        _queue('bowler', b.id);
+      }
+      for (final s in sessions) {
+        _queue('session', s.id);
+      }
       await _saveOutbox();
+      for (final a in await Pipeline.instance.list()) {
+        if (a.json['coachId'] != Account.phoneId) continue;
+        a.json['coachId'] = next.id;
+        await a.save();
+      }
+      await _db.putDoc('owner', {'id': next.id});
+    } else {
+      await _takeOver(next.id);
     }
-    account = Account(user);
-    await _b.writeStore('account', user);
-    // Deliveries from before accounts existed belong to whoever signs in first.
+    account = next;
+    await _db.putDoc('account', user);
+    await _claimUnowned();
+    notifyListeners();
+    await refresh();
+  }
+
+  Future<String?> _owner() async => (await _db.doc('owner'))?['id'] as String?;
+
+  /// The squad, sessions and outbox on the phone belong to one account at a time. A different person
+  /// doesn't see the last one's; the phone-only squad is put aside and comes back with phone mode.
+  Future<void> _takeOver(String id) async {
+    final owner = await _owner();
+    if (owner == id) return;
+    if (owner == Account.phoneId) {
+      await _db.putDoc('phoneSquad', {
+        'bowlers': bowlers.map((b) => b.toJson()).toList(),
+        'sessions': sessions.map((s) => s.toJson()).toList(),
+      });
+    }
+    bowlers.clear();
+    sessions.clear();
+    _outbox.clear();
+    if (id == Account.phoneId) {
+      final parked = await _db.doc('phoneSquad');
+      bowlers.addAll(((parked?['bowlers'] as List?) ?? []).map((e) => Bowler.fromJson(e as Map<String, dynamic>)));
+      sessions.addAll(((parked?['sessions'] as List?) ?? []).map((e) => NetSession.fromJson(e as Map<String, dynamic>)));
+      await _db.putDoc('phoneSquad', null);
+    }
+    await _saveSquad();
+    await _saveOutbox();
+    await _db.putDoc('owner', {'id': id});
+  }
+
+  /// Deliveries from before accounts existed belong to whoever uses the phone first.
+  Future<void> _claimUnowned() async {
     for (final a in await Pipeline.instance.list()) {
       if (a.json['coachId'] != null) continue;
       a.json['coachId'] = account!.id;
       await a.save();
     }
-    notifyListeners();
-    await refresh();
   }
 
   Future<void> register({required String email, required String password, required String name, String academy = ''}) =>
@@ -227,15 +306,15 @@ class Store extends ChangeNotifier {
   Future<void> changePassword(String current, String next) async {
     await _api.changePassword(current, next);
     account = Account(await _api.me());
-    await _b.writeStore('account', account!.json);
+    await _db.putDoc('account', account!.json);
     notifyListeners();
   }
 
   Future<void> signOut({String? reason}) async {
-    await _api.logout();
+    if (!onPhone) await _api.logout();
     account = null;
     signedOutReason = reason;
-    await _b.writeStore('account', {'id': null});
+    await _db.putDoc('account', null);
     notifyListeners();
   }
 
@@ -245,26 +324,26 @@ class Store extends ChangeNotifier {
       ..minScore = minScore
       ..maxSpread = maxSpread
       ..pass2Model = pass2Model;
-    await _api.putScreening(next.toJson());
+    if (!onPhone) await _api.putScreening(next.toJson());
     settings.read(next.toJson());
-    await _b.writeStore('settings', settings.toJson());
+    await _db.putDoc('settings', settings.toJson());
     notifyListeners();
   }
 
   Future<void> setAutoUpload(bool v) async {
     autoUpload = v;
-    await _b.writeStore('prefs', {'autoUpload': v});
+    await _db.putDoc('prefs', {'autoUpload': v});
     notifyListeners();
   }
 
   /// Pulls the account, squad, sessions and settings from the server, then sends anything waiting.
   Future<void> refresh() async {
-    if (account == null) return;
+    if (account == null || onPhone) return;
     try {
       account = Account(await _api.me());
-      await _b.writeStore('account', account!.json);
+      await _db.putDoc('account', account!.json);
       settings.read(await _api.screening());
-      await _b.writeStore('settings', settings.toJson());
+      await _db.putDoc('settings', settings.toJson());
       if (account!.role == Role.coach) await _flush();
       final waiting = _outbox.map((o) => o['id']).toSet();
       final serverBowlers = (await _api.bowlers()).map(Bowler.fromJson).toList();
@@ -302,10 +381,8 @@ class Store extends ChangeNotifier {
 
   // ---- squad and sessions
 
-  Future<void> _saveSquad() => _b.writeStore('squad', {
-        'bowlers': bowlers.map((b) => b.toJson()).toList(),
-        'sessions': sessions.map((s) => s.toJson()).toList(),
-      });
+  Future<void> _saveSquad() =>
+      _db.saveSquad(bowlers.map((b) => b.toJson()).toList(), sessions.map((s) => s.toJson()).toList());
 
   Bowler? bowler(String? id) => id == null ? null : bowlers.where((b) => b.id == id).firstOrNull;
   NetSession? session(String? id) => id == null ? null : sessions.where((s) => s.id == id).firstOrNull;
@@ -334,8 +411,8 @@ class Store extends ChangeNotifier {
       a.json
         ..['bowlerId'] = null
         ..['bowler'] = null
-        ..remove('sync')
-        ..remove('syncError');
+        ..['sync'] = null
+        ..['syncError'] = null;
       await a.save();
     }
     _outbox.removeWhere((o) => theirs.contains(o['id']));
@@ -371,9 +448,10 @@ class Store extends ChangeNotifier {
 
   /// The coach confirmed the upload (FR-M7-02): result, keypoints and the delivery-window frames.
   Future<void> upload(Analysis a) async {
+    if (onPhone) return;
     a.json
       ..['sync'] = 'queued'
-      ..remove('syncError');
+      ..['syncError'] = null;
     await a.save();
     await _enqueue('delivery', a.id);
   }
@@ -398,6 +476,7 @@ class Store extends ChangeNotifier {
     if (account == null) return [];
     // A shared phone keeps each coach's deliveries apart.
     final local = (await Pipeline.instance.list()).where((a) => a.json['coachId'] == account!.id).toList();
+    if (onPhone) return local;
     try {
       final remote = await _api.deliveries(limit: 1000);
       final byId = {for (final r in remote) r['id'] as String: r};
@@ -433,13 +512,103 @@ class Store extends ChangeNotifier {
     }
   }
 
+  // ---- team data for the admin views: from the team server, or on this phone only, from the phone
+
+  /// Every delivery the admin looks after. [review] is flagged, unreviewed or reviewed, as on the server.
+  Future<List<Analysis>> teamDeliveries({String? review}) async {
+    if (!onPhone) {
+      return (await _api.deliveries(review: review, limit: 1000)).map((j) => Analysis(j, remote: true)).toList();
+    }
+    final all = await deliveries();
+    return switch (review) {
+      'flagged' => all.where((a) => a.needsCheck && !a.reviewed).toList(),
+      'unreviewed' => all.where((a) => !a.reviewed).toList(),
+      'reviewed' => all.where((a) => a.reviewed).toList(),
+      _ => all,
+    };
+  }
+
+  Future<List<Bowler>> teamBowlers() async => onPhone ? [...bowlers] : (await _api.bowlers()).map(Bowler.fromJson).toList();
+
+  /// Counts for the admin overview, in the server's shape.
+  Future<Map<String, dynamic>> overview() async {
+    if (!onPhone) return _api.overview();
+    final all = await deliveries();
+    int n(bool Function(Analysis a) f) => all.where(f).length;
+    return {
+      'deliveries': all.length,
+      'toReview': n((a) => a.needsCheck && !a.reviewed),
+      'reviewed': n((a) => a.reviewed),
+      'bowlers': bowlers.length,
+      'bowlersWithoutConsent': bowlers.where((b) => !b.consent).length,
+      'coachesActive': 0,
+      'coachesPending': 0,
+      'checkReasons': [
+        {'label': 'AH confidence below threshold', 'count': n((a) => a.ahScore < a.minScore)},
+        {'label': 'BR confidence below threshold', 'count': n((a) => a.brScore < a.minScore)},
+        {'label': 'Pose models disagree on a frame', 'count': n((a) => a.ahSpread > a.maxSpread || a.brSpread > a.maxSpread)},
+        {'label': 'Frames corrected by hand', 'count': n((a) => a.corrected)},
+      ],
+      'bins': [
+        for (final b in ['clean', 'degraded', 'reject']) {'label': '${b[0].toUpperCase()}${b.substring(1)}', 'count': n((a) => a.bin == b)},
+        {'label': 'Not reviewed', 'count': n((a) => a.bin == null)},
+      ],
+    };
+  }
+
+  /// Recent changes from the server's audit log. On this phone only there is no log.
+  Future<List<Map<String, dynamic>>> activity({int limit = 60}) async => onPhone ? [] : _api.audit(limit: limit);
+
+  /// The admin confirms AH and BR and sorts the clip (UC5). The confirmed frames become its label.
+  Future<void> review(Analysis a, {required int ah, required int br, required String bin}) async {
+    if (!onPhone) {
+      a.json.addAll(await _api.review(a.id, ah: ah, br: br, bin: bin));
+      return;
+    }
+    a.json
+      ..['correctedAh'] = ah == a.detectedAh ? null : ah
+      ..['correctedBr'] = br == a.detectedBr ? null : br
+      ..['bin'] = bin
+      ..['reviewedAt'] = DateTime.now().millisecondsSinceEpoch
+      ..['reviewedBy'] = account!.name;
+    await a.save();
+    notifyListeners();
+  }
+
+  /// Confirmed labels as CSV, the same columns as the server's export (and data/labels.csv's frame columns).
+  Future<String> labelsCsv() async {
+    if (!onPhone) return _api.labelsCsv();
+    String cell(Object? v) {
+      final t = '${v ?? ''}';
+      return RegExp(r'[",\r\n]').hasMatch(t) ? '"${t.replaceAll('"', '""')}"' : t;
+    }
+
+    final rows = (await teamDeliveries(review: 'reviewed'))..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return [
+      'delivery_id,coach,bowler,recorded_at,ah_frame,br_frame,detected_ah,detected_br,bin,reviewed_by',
+      for (final a in rows)
+        [a.id, account!.name, a.bowler, a.createdAt.toUtc().toIso8601String(), a.ah, a.br, a.detectedAh, a.detectedBr, a.bin,
+                a.json['reviewedBy']]
+            .map(cell)
+            .join(','),
+      '',
+    ].join('\r\n');
+  }
+
   // ---- outbox
 
-  Future<void> _saveOutbox() => _b.writeStore('outbox', {'ops': _outbox});
+  Future<void> _saveOutbox() => _db.saveOutbox(_outbox);
 
-  Future<void> _enqueue(String kind, String id, {bool flush = true}) async {
+  void _queue(String kind, String id) {
     if (!_outbox.any((o) => o['kind'] == kind && o['id'] == id)) _outbox.add({'kind': kind, 'id': id});
-    await _saveOutbox();
+  }
+
+  /// Notes a change for the team server. On this phone only there is nowhere to send it.
+  Future<void> _enqueue(String kind, String id, {bool flush = true}) async {
+    if (account != null && !onPhone) {
+      _queue(kind, id);
+      await _saveOutbox();
+    }
     notifyListeners();
     if (flush) unawaited(sync());
   }
@@ -451,7 +620,7 @@ class Store extends ChangeNotifier {
   }
 
   Future<void> _flush() async {
-    if (syncing || account == null || account!.role != Role.coach) return;
+    if (syncing || account == null || onPhone || account!.role != Role.coach) return;
     syncing = true;
     String? refused;
     notifyListeners();
@@ -523,7 +692,7 @@ class Store extends ChangeNotifier {
         await _api.putFrames(id, await _framesZip(a));
         a.json
           ..['sync'] = 'uploaded'
-          ..remove('syncError');
+          ..['syncError'] = null;
         await a.save();
       case 'deliveryInfo':
         final a = await Pipeline.instance.load(id);
@@ -556,7 +725,7 @@ class Store extends ChangeNotifier {
   Future<Uint8List> _framesZip(Analysis a) async {
     final archive = Archive();
     for (var i = 0; i <= a.windowEnd - a.windowStart; i++) {
-      final bytes = await _b.frameBytes(a.id, i);
+      final bytes = await Pipeline.instance.backend.frameBytes(a.id, i);
       if (bytes == null) continue;
       // JPEGs are already compressed: store them as they are.
       archive.addFile(ArchiveFile.bytes('${i.toString().padLeft(5, '0')}.jpg', bytes)..compression = CompressionType.none);
@@ -565,4 +734,4 @@ class Store extends ChangeNotifier {
   }
 }
 
-const appVersion = '1.7.0';
+const appVersion = '1.8.0';

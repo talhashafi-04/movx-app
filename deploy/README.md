@@ -1,5 +1,9 @@
 # Running the movx team server
 
+You don't need this to use movx. On its own the app runs on one phone with its own database, no sign-in
+and nothing uploaded. Run a team server when several coaches should each have an account and their
+deliveries should come together in one review queue.
+
 The team server keeps accounts, each coach's squad and sessions, and the deliveries coaches choose to
 upload. It is a FastAPI app (`backend/`) on PostgreSQL, behind Caddy, which gets and renews the HTTPS
 certificate by itself.
@@ -50,8 +54,10 @@ You need Docker with the compose plugin, and ports 80 and 443 open.
    docker compose exec api python -m movx_api.cli create-admin --email you@example.org --name "Your Name"
    ```
 
-5. In the app, tap **Set the server address** on the sign-in screen and enter
-   `https://api.yourdomain.org`. To skip that step on every phone, build the APK with the address baked in:
+5. In the app, open the account menu, tap **Connect to a team server**, then **Change** next to the server
+   address and enter `https://api.yourdomain.org`. A coach who already used movx on the phone keeps their
+   squad and sessions; they move to the coach's account. To skip that step on every phone, build the APK
+   with the address baked in (the app then opens on the sign-in screen):
    `flutter build apk --release --target-platform android-arm64 --dart-define=MOVX_API=https://api.yourdomain.org`
 
 ## Accounts

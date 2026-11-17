@@ -138,8 +138,9 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
       context: context,
       builder: (c) => AlertDialog(
         title: Text('Remove ${widget.bowler!.alias}?'),
-        content: const Text('Their uploaded deliveries are deleted from the team server. Copies on this phone stay, '
-            'no longer linked to a bowler.'),
+        content: Text(Store.instance.onPhone
+            ? 'Their deliveries stay on this phone, no longer linked to a bowler.'
+            : 'Their uploaded deliveries are deleted from the team server. Copies on this phone stay, no longer linked to a bowler.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
           TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
@@ -210,7 +211,9 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
                   ? 'A parent or guardian agreed to the bowler being recorded and the clips being kept'
                   : 'The bowler agreed to being recorded and the clips being kept',
               style: const TextStyle(fontSize: 14)),
-          subtitle: const Text('Deliveries stay on this phone until you upload them to the team server.', style: TextStyle(fontSize: 12)),
+          subtitle: Text(
+              Store.instance.onPhone ? 'Deliveries stay on this phone.' : 'Deliveries stay on this phone until you upload them to the team server.',
+              style: const TextStyle(fontSize: 12)),
         ),
         const SizedBox(height: 16),
         TextField(

@@ -3,6 +3,8 @@ import 'package:flutter/widgets.dart';
 import 'api.dart';
 import 'backend.dart';
 import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
+import 'local_db.dart';
+import 'local_db_native.dart' if (dart.library.js_interop) 'local_db_web.dart';
 import 'store.dart';
 
 /// One saved analysis: result.json plus the delivery window's frames.
@@ -13,9 +15,14 @@ class Analysis {
   /// Lives on the server only (another phone's, or an admin looking at a coach's delivery).
   final bool remote;
 
-  /// Remote list rows come without keypoints; [full] fetches them before the result screen opens.
+  /// List rows come without keypoints; [full] reads them (from the server, or the delivery's folder)
+  /// before the result screen opens.
   bool get hasKeypoints => json['keypoints'] != null;
-  Future<Analysis> full() async => remote && !hasKeypoints ? Analysis(await Api.instance.delivery(id), remote: true) : this;
+  Future<Analysis> full() async {
+    if (hasKeypoints) return this;
+    if (remote) return Analysis(await Api.instance.delivery(id), remote: true);
+    return await Pipeline.instance.load(id) ?? this;
+  }
 
   String get id => json['id'] as String;
   DateTime get createdAt => DateTime.fromMillisecondsSinceEpoch(json['createdAt'] as int);
@@ -65,8 +72,14 @@ class Analysis {
   ImageProvider frameImage(int frame) =>
       remote ? Api.instance.frame(id, frame - windowStart) : Pipeline.instance.backend.frame(id, frame - windowStart);
 
+  /// Writes the delivery's result.json and its row in the phone's database. A list row has no keypoints,
+  /// so it is merged into the file rather than replacing it.
   Future<void> save() async {
-    if (!remote) await Pipeline.instance.backend.save(id, json);
+    if (remote) return;
+    final p = Pipeline.instance;
+    final whole = hasKeypoints ? json : {...?await p.backend.load(id), ...json};
+    await p.backend.save(id, whole);
+    await p.db.putDelivery(whole);
   }
 
   Future<void> correct({int? ah, int? br}) async {
@@ -85,6 +98,7 @@ class Analysis {
       await Api.instance.deleteDelivery(id);
     } else {
       await Pipeline.instance.backend.delete(id);
+      await Pipeline.instance.db.deleteDelivery(id);
       await Store.instance.deliveryDeleted(this);
     }
   }
@@ -96,9 +110,11 @@ enum RunState { idle, running, done, rejected, failed, cancelled }
 class Pipeline extends ChangeNotifier {
   Pipeline._() {
     backend = createBackend(_onEvent);
+    db = createLocalDb(backend);
   }
   static final Pipeline instance = Pipeline._();
   late final Backend backend;
+  late final LocalDb db;
 
   static const pass2Models = {
     'yolo26x-pose_int8w.tflite': 'Accurate (recommended)',
@@ -158,9 +174,6 @@ class Pipeline extends ChangeNotifier {
     return j == null ? null : Analysis(j);
   }
 
-  Future<List<Analysis>> list() async {
-    final out = (await backend.list()).map(Analysis.new).toList();
-    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-    return out;
-  }
+  /// Every delivery saved on this phone, newest first, from the database (without keypoints).
+  Future<List<Analysis>> list() async => (await db.deliveries()).map(Analysis.new).toList();
 }
