@@ -1,0 +1,54 @@
+# movx production stack: PostgreSQL + API + Caddy (automatic HTTPS).
+#   cp .env.example .env   # fill it in
+#   docker compose up -d --build
+#   docker compose exec api python -m movx_api.cli create-admin --email you@example.com --name "You"
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: movx
+      POSTGRES_USER: movx
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U movx -d movx"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: ../backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MOVX_ENVIRONMENT: production
+      MOVX_DATABASE_URL: postgresql+psycopg://movx:${POSTGRES_PASSWORD}@db:5432/movx
+      MOVX_JWT_SECRET: ${MOVX_JWT_SECRET:?set MOVX_JWT_SECRET in .env}
+      MOVX_CORS_ORIGINS: ${MOVX_CORS_ORIGINS:-[]}
+    volumes:
+      - media:/data/media
+    # Not published: only Caddy talks to the API.
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [api]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MOVX_DOMAIN: ${MOVX_DOMAIN:?set MOVX_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db:
+  media:
+  caddy_data:
+  caddy_config:
