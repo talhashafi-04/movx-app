@@ -25,7 +25,7 @@ class LearnScreen extends StatelessWidget {
         Text(
             'movx finds two moments in the delivery: Arm Horizontal (AH), when the bowling upper arm is level, and Ball Release (BR). '
             'It scans the whole clip with a small pose model, then measures about 150 frames around the delivery with a larger one, '
-            'and a temporal model trained on labelled 240 fps deliveries picks the AH and BR frames. Elbow extension comes in a later version.',
+            'and a temporal model trained on labelled 240 fps deliveries picks the AH and BR frames. Elbow extension is the elbow angle at BR minus its smallest value between AH and BR, from the 2D pose.',
             style: TextStyle(color: C.ink700, height: 1.5)),
         SizedBox(height: 20),
         Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),

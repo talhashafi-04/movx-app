@@ -319,7 +319,7 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
               const SizedBox(height: 10),
               _SpanChart(items.reversed.toList()),
               const SizedBox(height: 4),
-              const Text('Time from arm horizontal to release for each delivery, oldest on the left. Elbow extension is added in a later version.',
+              const Text('Time from arm horizontal to release for each delivery, oldest on the left. Open a delivery for its elbow extension.',
                   style: TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
             ],
             const SizedBox(height: 24),

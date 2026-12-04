@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+
+import 'elbow.dart';
 
 import 'pipeline.dart';
 import 'theme.dart';
@@ -24,6 +28,7 @@ class PoseFrame extends StatefulWidget {
     this.tag,
     this.decodeWidth,
     this.onShown,
+    this.elbow = false,
   });
   final Analysis a;
   final int frame;
@@ -36,6 +41,9 @@ class PoseFrame extends StatefulWidget {
 
   /// Called after [frame]'s picture is on screen.
   final ValueChanged<int>? onShown;
+
+  /// Draw the elbow angle (arc and degrees) at the bowling elbow.
+  final bool elbow;
 
   @override
   State<PoseFrame> createState() => _PoseFrameState();
@@ -104,7 +112,9 @@ class _PoseFrameState extends State<PoseFrame> {
           if (_missing && _image == null)
             const Center(child: Text('Frame not available', style: TextStyle(color: C.paper200, fontSize: 12))),
           if (widget.skeleton && shown != null)
-            CustomPaint(painter: SkeletonPainter(a.keypoints(shown), a.width.toDouble(), a.height.toDouble(), widget.labels)),
+            CustomPaint(
+                painter: SkeletonPainter(a.keypoints(shown), a.width.toDouble(), a.height.toDouble(), widget.labels,
+                    elbow: widget.elbow)),
           if (widget.tag != null && shown != null)
             Positioned(
               left: 8,
@@ -164,7 +174,7 @@ class _FrameViewerState extends State<FrameViewer> {
           Expanded(
             child: InteractiveViewer(
               maxScale: 6,
-              child: Center(child: PoseFrame(a: widget.a, frame: frame, skeleton: skeleton, labels: labels)),
+              child: Center(child: PoseFrame(a: widget.a, frame: frame, skeleton: skeleton, labels: labels, elbow: skeleton)),
             ),
           ),
           Row(mainAxisAlignment: MainAxisAlignment.center, children: [
@@ -183,10 +193,11 @@ class _FrameViewerState extends State<FrameViewer> {
 }
 
 class SkeletonPainter extends CustomPainter {
-  SkeletonPainter(this.k, this.w, this.h, this.labels);
+  SkeletonPainter(this.k, this.w, this.h, this.labels, {this.elbow = false});
   final List<double?>? k;
   final double w, h;
   final bool labels;
+  final bool elbow;
   static const minConf = 0.3;
 
   @override
@@ -227,10 +238,49 @@ class SkeletonPainter extends CustomPainter {
         tp.paint(canvas, p + const Offset(7, -7));
       }
     }
+    if (elbow) _elbow(canvas, pt);
+  }
+
+  /// The angle between upper arm and forearm as an arc at the elbow, with its value.
+  void _elbow(Canvas canvas, Offset? Function(int) pt) {
+    final s = pt(Elbow.shoulder), e = pt(Elbow.elbow), w = pt(Elbow.wrist);
+    final deg = Elbow.angle(k);
+    if (s == null || e == null || w == null || deg == null) return;
+    final a1 = math.atan2(s.dy - e.dy, s.dx - e.dx);
+    final a2 = math.atan2(w.dy - e.dy, w.dx - e.dx);
+    var sweep = a2 - a1;
+    while (sweep > math.pi) {
+      sweep -= 2 * math.pi;
+    }
+    while (sweep < -math.pi) {
+      sweep += 2 * math.pi;
+    }
+    final r = math.min(22.0, 0.45 * math.min((s - e).distance, (w - e).distance));
+    canvas.drawArc(Rect.fromCircle(center: e, radius: r), a1, sweep, true,
+        Paint()..color = C.willow.withValues(alpha: 0.28));
+    canvas.drawArc(
+        Rect.fromCircle(center: e, radius: r),
+        a1,
+        sweep,
+        false,
+        Paint()
+          ..color = C.willow
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6);
+    // Label on the outside of the angle, away from both segments.
+    final mid = a1 + sweep / 2 + math.pi;
+    final tp = TextPainter(
+      text: TextSpan(
+          text: '${deg.round()}°',
+          style: const TextStyle(color: C.paper50, fontSize: 12, fontWeight: FontWeight.w700, backgroundColor: Color(0xCC1F1A16))),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final at = e + Offset(math.cos(mid), math.sin(mid)) * (r + 10);
+    tp.paint(canvas, at - Offset(tp.width / 2, tp.height / 2));
   }
 
   @override
-  bool shouldRepaint(SkeletonPainter old) => old.k != k || old.labels != labels;
+  bool shouldRepaint(SkeletonPainter old) => old.k != k || old.labels != labels || old.elbow != elbow;
 }
 
 /// Status word with a coloured dot, shown by word and colour (not colour alone).

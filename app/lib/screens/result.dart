@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../demo.dart';
+import '../elbow.dart';
+import '../elbow_curve.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -264,6 +266,7 @@ class _ResultScreenState extends State<ResultScreen> {
         ]),
         const SizedBox(height: 4),
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
+        _extensionCard(Elbow.measure(a, ah, br)),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: _event('Arm horizontal', 'AH', ah, a.ahConfident, (v) => setState(() => ah = v))),
@@ -305,6 +308,51 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
+  /// The headline: elbow extension between AH and BR, with the angle curve (FR-M4-02).
+  Widget _extensionCard(Extension x) {
+    final over = x.overReference;
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Eyebrow('Elbow extension'),
+        const SizedBox(height: 4),
+        if (x.measured) ...[
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text('${x.value!.toStringAsFixed(1)}°',
+                style: const TextStyle(fontSize: 40, height: 1.0, fontWeight: FontWeight.w800, color: C.ink900)),
+            const SizedBox(width: 10),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: StatusPill(!over, good: 'Within ${Elbow.reference.round()}° reference', bad: 'Over ${Elbow.reference.round()}° reference'),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Text(
+              'The elbow was most bent at frame ${x.tMin} (${x.thetaMin!.round()}°) and straightened to ${x.thetaBr!.round()}° '
+              'at release. 2D estimate from one side-on camera.',
+              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+          if (a.needsCheck && !a.corrected && !a.reviewed)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('AH or BR is marked "Check", so confirm those frames before trusting this number.',
+                  style: TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4)),
+            ),
+        ] else ...[
+          const Text('Not measurable', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.ochre)),
+          const SizedBox(height: 4),
+          Text('${x.problem} Check AH and BR below, or record the delivery again.',
+              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+        ],
+        const SizedBox(height: 10),
+        ElbowCurve(x),
+        const Text('Elbow angle per frame (180° = straight). Shaded: AH to BR. Dashed: 15° above the most bent point.',
+            style: TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
+      ]),
+    );
+  }
+
   /// The demo clip's hand labels next to what the pipeline found, so the run can be checked on the spot.
   Widget _demoCard() {
     final d = a.json['demo'] as Map<String, dynamic>;
@@ -335,6 +383,15 @@ class _ResultScreenState extends State<ResultScreen> {
         const SizedBox(height: 8),
         row('Arm horizontal', a.detectedAh, lah),
         row('Ball release', a.detectedBr, lbr),
+        Builder(builder: (_) {
+          final atLabels = Elbow.measure(a, lah, lbr), atFound = Elbow.measure(a, a.detectedAh, a.detectedBr);
+          String v(Extension x) => x.measured ? '${x.value!.toStringAsFixed(1)}°' : 'n/a';
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('Extension at the labelled frames ${v(atLabels)}, at the frames found ${v(atFound)}.',
+                style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+          );
+        }),
         const SizedBox(height: 4),
         const Text('At 240 fps one frame is about 4 ms. Not saved to your squad or sessions.',
             style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
@@ -349,7 +406,7 @@ class _ResultScreenState extends State<ResultScreen> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(3),
           child: Stack(children: [
-            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f'),
+            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f', elbow: true),
             const Positioned(right: 6, bottom: 6, child: Icon(Icons.open_in_full, size: 18, color: C.paper50)),
           ]),
         ),
@@ -391,6 +448,11 @@ class DetailsScreen extends StatelessWidget {
         if (a.corrected) _row('Detected', 'AH ${a.detectedAh}, BR ${a.detectedBr}'),
         _row('Clip', '${a.frameCount} frames'),
         _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
+        Builder(builder: (_) {
+          final x = Elbow.measure(a, a.ah, a.br);
+          return _row('Elbow extension',
+              x.measured ? '${x.value!.toStringAsFixed(1)}° (min ${x.thetaMin!.toStringAsFixed(1)}° at ${x.tMin}, BR ${x.thetaBr!.toStringAsFixed(1)}°, largest jump ${x.jump!.toStringAsFixed(1)}°)' : 'not measurable: ${x.problem}');
+        }),
         _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
         _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
         _row('Thresholds', 'confidence ${(a.minScore * 100).round()}%, model spread ${a.maxSpread} frames'),
