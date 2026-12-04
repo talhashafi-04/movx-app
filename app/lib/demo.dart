@@ -45,3 +45,29 @@ class Demo {
   /// What the result screen stores on a demo run.
   static Map<String, dynamic> tag() => {'clip': clip, 'ah': labelledAh, 'br': labelledBr};
 }
+
+/// "Try the demo clip", shown only until the coach has a real delivery of their own (UX remove list).
+class DemoButton extends StatelessWidget {
+  const DemoButton({super.key, this.note = true});
+  final bool note;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Store.instance,
+        builder: (context, _) => FutureBuilder<List<Analysis>>(
+          future: Store.instance.cachedDeliveries(),
+          builder: (context, snap) {
+            if (snap.connectionState != ConnectionState.done || (snap.data?.isNotEmpty ?? false)) return const SizedBox.shrink();
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextButton.icon(
+                onPressed: () => Demo.run(context),
+                icon: const Icon(Icons.movie_outlined, size: 18),
+                label: const Text('Try the demo clip'),
+              ),
+              if (note)
+                const Text('A labelled test delivery that ships with the app, so you can see a full run and check it against the answer.',
+                    textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF6B6F73), height: 1.4)),
+            ]);
+          },
+        ),
+      );
+}

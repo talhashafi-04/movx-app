@@ -6,7 +6,10 @@ import '../pipeline.dart';
 import '../brand.dart';
 import '../role_widgets.dart';
 import '../store.dart';
+import '../measurement.dart';
 import '../theme.dart';
+import '../widgets.dart';
+import 'learn.dart';
 import 'result.dart';
 import 'sessions.dart';
 
@@ -17,89 +20,107 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<List<Analysis>> recent = Store.instance.deliveries();
+  Future<List<Analysis>> get recent => Store.instance.cachedDeliveries();
 
-  void _refresh() => setState(() => recent = Store.instance.deliveries());
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(listenable: Store.instance, builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     return ListView(padding: EdgeInsets.zero, children: [
+      // Compact header: the brand, then straight to today's work (UX remove list).
       BrandPanel(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const Wordmark(height: 26, color: C.paper50),
+            const Wordmark(height: 22, color: C.paper50),
             const Spacer(),
             const AccountButton(),
           ]),
-          const SizedBox(height: 14),
-          const Text('Screen elbow extension from one phone video.',
-              style: TextStyle(fontSize: 30, height: 1.1, fontWeight: FontWeight.w800, color: C.paper50)),
           const SizedBox(height: 10),
-          const Text('Film one side-on delivery at 240 fps. movx measures how much the bowling arm straightens between arm horizontal and release, on the phone.',
-              style: TextStyle(fontSize: 13, height: 1.5, color: C.paper100)),
+          const Text('Screen elbow extension from one phone video.',
+              style: TextStyle(fontSize: 19, height: 1.2, fontWeight: FontWeight.w700, color: C.paper50)),
         ]),
       ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          FilledButton.icon(
-            onPressed: () => Shell.goTab(context, 1),
-            icon: const Icon(Icons.camera),
-            label: const Text('Analyze a delivery'),
-          ),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: () => Shell.goTab(context, 4),
-            icon: const Icon(Icons.photo_camera_outlined, size: 18),
-            label: const Text('Camera positioning guide'),
-            style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
-          ),
-          TextButton.icon(
-            onPressed: () => Demo.run(context),
-            icon: const Icon(Icons.movie_outlined, size: 18),
-            label: const Text('Try the demo clip'),
-            style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
-          ),
-          const SizedBox(height: 20),
-          _SquadStrip(onOpen: () => Shell.goTab(context, 2)),
-          const SizedBox(height: 20),
-          SectionHeading('Recent sessions',
-              eyebrow: 'Scorebook',
-              action: TextButton(onPressed: () => Shell.goTab(context, 3), child: const Text('View all'))),
-          const SizedBox(height: 8),
-          const Divider(),
-          FutureBuilder<List<Analysis>>(
-            future: recent,
-            builder: (context, snap) {
-              final items = (snap.data ?? []).take(3).toList();
-              if (snap.connectionState != ConnectionState.done) return const SizedBox(height: 64);
-              if (items.isEmpty) {
-                return const Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+        child: FutureBuilder<List<Analysis>>(
+          future: recent,
+          builder: (context, snap) {
+            final all = snap.data ?? [];
+            final loading = snap.connectionState != ConnectionState.done;
+            return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _Today(all),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () => Shell.goTab(context, 1),
+                icon: const Icon(Icons.camera),
+                label: const Text('Analyze a delivery'),
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LearnScreen())),
+                icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                label: const Text('How to film'),
+              ),
+              const DemoButton(note: false),
+              const SizedBox(height: 16),
+              _SquadStrip(onOpen: () => Shell.goTab(context, 2)),
+              const SizedBox(height: 20),
+              SectionHeading('Recent deliveries',
+                  eyebrow: 'History',
+                  action: TextButton(onPressed: () => Shell.goTab(context, 3), child: const Text('View all'))),
+              const SizedBox(height: 8),
+              const Divider(),
+              if (loading)
+                const SkeletonRows(3)
+              else if (all.isEmpty)
+                const Padding(
                   padding: EdgeInsets.symmetric(vertical: 20),
-                  child: Text('No deliveries yet. Analyze one to start your scorebook.', style: TextStyle(color: C.ink500)),
-                );
-              }
-              return Column(
-                children: [
-                  for (final a in items)
-                    AnalysisRow(a, onTap: () async {
-                      await openAnalysis(context, a);
-                      _refresh();
-                    }),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 24),
-          const Divider(),
-          const SizedBox(height: 12),
-          const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
-          const SizedBox(height: 24),
-        ]),
+                  child: Text('No deliveries yet. Analyze one to start.', style: TextStyle(color: C.ink500)),
+                )
+              else
+                for (final a in all.take(3))
+                  AnalysisRow(a, onTap: () => openAnalysis(context, a)),
+              const SizedBox(height: 24),
+            ]);
+          },
+        ),
       ),
     ]);
+  }
+}
+
+/// Today at a glance: deliveries recorded today, how many reach the line, and how many need a frame check.
+class _Today extends StatelessWidget {
+  const _Today(this.all);
+  final List<Analysis> all;
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = all.where((a) => a.createdAt.year == now.year && a.createdAt.month == now.month && a.createdAt.day == now.day).toList();
+    final hidden = Store.instance.settings.visualOnly;
+    final reach = today.where((a) => a.measurement?.verdict == Verdict.lookCloser).length;
+    final check = today.where((a) => a.needsCheck && !a.corrected && !a.reviewed).length;
+    final open = Store.instance.openSession;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(R.card)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Eyebrow('Today'),
+        const SizedBox(height: 4),
+        Text(
+            today.isEmpty
+                ? 'Nothing recorded yet today.'
+                : '${today.length} deliver${today.length == 1 ? 'y' : 'ies'}'
+                    '${hidden ? '' : ', $reach reach${reach == 1 ? 'es' : ''} the 15° line'}'
+                    '${check > 0 ? ', $check to check' : ''}.',
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.ink900)),
+        if (open != null) ...[
+          const SizedBox(height: 2),
+          Text('Session open: ${sessionTitle(open)}', style: const TextStyle(fontSize: 12.5, color: C.ink700)),
+        ],
+      ]),
+    );
   }
 }
 

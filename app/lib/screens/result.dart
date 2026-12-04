@@ -25,6 +25,7 @@ Future<void> openAnalysis(BuildContext context, Analysis a, {bool review = false
   }
   if (!context.mounted) return;
   await Navigator.push(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: full, review: review)));
+  Store.instance.deliveriesChanged();
 }
 
 /// V1 result: AH and BR frames side by side (FR18), confidence (FR12), one-frame nudges (FR19).
@@ -310,7 +311,6 @@ class _ResultScreenState extends State<ResultScreen> {
           child: const Text('Technical details'),
         ),
         const SizedBox(height: 12),
-        const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
       ]),
     );
   }
@@ -422,14 +422,22 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
+  /// The bowler's box, the same for both stills so they line up.
+  late final Rect? _crop = a.bowlerBox();
+
+  static String _offset(int d) => d == 0 ? 'As found' : '${d > 0 ? '+' : '−'}${d.abs()} frame${d.abs() == 1 ? '' : 's'}';
+
   Widget _event(String name, String short, int frame, bool confident, ValueChanged<int> set) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       GestureDetector(
-        onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => FrameViewer(a: a, frame: frame, title: name))),
+        onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+                builder: (_) => FrameViewer(a: a, frame: frame, title: short, onUse: demo ? null : set))),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(3),
+          borderRadius: BorderRadius.circular(R.small),
           child: Stack(children: [
-            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f', elbow: true),
+            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f', elbow: true, crop: _crop),
             const Positioned(right: 6, bottom: 6, child: Icon(Icons.open_in_full, size: 18, color: C.paper50)),
           ]),
         ),
@@ -442,9 +450,13 @@ class _ResultScreenState extends State<ResultScreen> {
             onPressed: frame > a.windowStart ? () => set(frame - 1) : null,
             icon: const Icon(Icons.chevron_left),
             tooltip: '$short one frame earlier'),
+        // The offset from the frame movx found, not the bare frame number (UX review addition).
         Expanded(
-            child: Text('$frame',
-                textAlign: TextAlign.center, style: const TextStyle(fontFamily: 'monospace', fontSize: 16, color: C.ink900))),
+            child: Column(children: [
+          Text(_offset(frame - (short == 'AH' ? a.detectedAh : a.detectedBr)),
+              textAlign: TextAlign.center, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.ink900)),
+          Text('frame $frame', style: TS.caption),
+        ])),
         IconButton(
             onPressed: frame < a.windowEnd ? () => set(frame + 1) : null,
             icon: const Icon(Icons.chevron_right),

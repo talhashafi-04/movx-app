@@ -7,6 +7,7 @@ import '../reasons.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
+import 'learn.dart';
 import 'result.dart';
 import 'sessions.dart';
 
@@ -18,7 +19,6 @@ class AnalyzeScreen extends StatefulWidget {
 }
 
 class _AnalyzeScreenState extends State<AnalyzeScreen> {
-  String pass2 = Store.instance.settings.pass2Model;
   final store = Store.instance;
 
   Bowler? get bowler => store.bowler(store.analyzeBowler.value);
@@ -39,7 +39,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
     await Navigator.push(
         context,
         MaterialPageRoute(
-            builder: (_) => ProcessingScreen(uri: uri, pass2Model: pass2, bowlerId: bowler?.id, sessionId: store.openSession?.id)));
+            builder: (_) => ProcessingScreen(uri: uri, pass2Model: store.settings.pass2Model, bowlerId: bowler?.id, sessionId: store.openSession?.id)));
   }
 
   /// The pipeline measures the right arm only, so a left-arm bowler would get the wrong arm's number (A2).
@@ -115,26 +115,12 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       OutlinedButton.icon(onPressed: _leftArm(b) ? null : () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
       const SizedBox(height: 4),
       TextButton.icon(
-        onPressed: () => Demo.run(context),
-        icon: const Icon(Icons.movie_outlined, size: 18),
-        label: const Text('Try the demo clip'),
+        onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LearnScreen())),
+        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+        label: const Text('How to film'),
         style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
       ),
-      const Text('A labelled test delivery that ships with the app, so you can see a full run and check it against the answer.',
-          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
-      const SizedBox(height: 24),
-      const Eyebrow('Analysis mode'),
-      const SizedBox(height: 4),
-      RadioGroup<String>(
-        groupValue: pass2,
-        onChanged: (v) => setState(() => pass2 = v!),
-        child: Column(children: [
-          for (final e in Pipeline.pass2Models.entries)
-            RadioListTile<String>(value: e.key, title: Text(e.value, style: const TextStyle(fontSize: 14)), contentPadding: EdgeInsets.zero, dense: true),
-        ]),
-      ),
-      const Text('Accurate takes a few minutes on most phones. Quick is good for a first look.',
-          style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+      const DemoButton(),
     ]);
   }
 }

@@ -94,7 +94,6 @@ class CompareScreen extends StatelessWidget {
           ('Corrected', first.corrected ? 'Yes' : 'No', second.corrected ? 'Yes' : 'No'),
         ]),
         const SizedBox(height: 20),
-        const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
       ]),
     );
   }

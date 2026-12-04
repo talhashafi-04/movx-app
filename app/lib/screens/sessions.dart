@@ -13,6 +13,12 @@ String dateLabel(DateTime d) {
   return '${d.day} ${m[d.month - 1]} ${d.year}, $hh:$mm';
 }
 
+/// "Week of 30 Nov 2026", Monday first.
+String weekLabel(DateTime d) {
+  final monday = DateTime(d.year, d.month, d.day).subtract(Duration(days: d.weekday - 1));
+  return 'Week of ${dateLabel(monday).split(',').first}';
+}
+
 class AnalysisRow extends StatelessWidget {
   const AnalysisRow(this.a, {super.key, required this.onTap, this.dateFirst = false});
   final Analysis a;
@@ -20,6 +26,29 @@ class AnalysisRow extends StatelessWidget {
 
   /// Lead with the date instead of the bowler (inside a bowler's own profile).
   final bool dateFirst;
+  Widget _title() => Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
+      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900));
+
+  Widget _sub() => dateFirst ? StatusPill(!a.needsCheck) : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500));
+
+  Widget _inline() => Row(children: [
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_title(), const SizedBox(height: 2), _sub()])),
+        if (_syncIcon(a) case final icon?) ...[icon, const SizedBox(width: 8)],
+        ExtensionTag(a),
+        const SizedBox(width: 6),
+        const Icon(Icons.chevron_right, color: C.ink300),
+      ]);
+
+  Widget _stacked() => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        _title(),
+        const SizedBox(height: 2),
+        Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          _sub(),
+          ExtensionTag(a, inline: true),
+          ?_syncIcon(a),
+        ]),
+      ]);
+
   @override
   Widget build(BuildContext context) => Semantics(
         button: true,
@@ -30,25 +59,8 @@ class AnalysisRow extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 64),
             padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
             decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
-                      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900)),
-                  const SizedBox(height: 2),
-                  dateFirst
-                      ? StatusPill(!a.needsCheck)
-                      : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
-                ]),
-              ),
-              if (_syncIcon(a) case final icon?) ...[
-                icon,
-                const SizedBox(width: 8),
-              ],
-              ExtensionTag(a),
-              const SizedBox(width: 6),
-              const Icon(Icons.chevron_right, color: C.ink300),
-            ]),
+            // At large text sizes the extension moves under the title instead of squeezing it (UX7).
+            child: MediaQuery.textScalerOf(context).scale(14) > 19 ? _stacked() : _inline(),
           ),
         ),
       );
@@ -74,8 +86,8 @@ class SessionsScreen extends StatefulWidget {
 }
 
 class _SessionsScreenState extends State<SessionsScreen> {
-  late Future<List<Analysis>> all = Store.instance.deliveries();
-  void _refresh() => setState(() => all = Store.instance.deliveries());
+  Future<List<Analysis>> get all => Store.instance.cachedDeliveries();
+  void _refresh() => Store.instance.deliveriesChanged();
 
   Future<void> _open(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));
@@ -93,14 +105,15 @@ class _SessionsScreenState extends State<SessionsScreen> {
           final store = Store.instance;
           final open = store.openSession;
           final loose = items.where((a) => store.session(a.sessionId) == null).toList();
+          // Deliveries outside a session go in one "Other" group per week (UX remove list).
           final groups = <String, List<Analysis>>{};
           for (final a in loose) {
-            groups.putIfAbsent(dateLabel(a.createdAt).split(',').first, () => []).add(a);
+            groups.putIfAbsent(weekLabel(a.createdAt), () => []).add(a);
           }
           return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
-            const Text('Sessions', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
+            const Text('History', style: TS.title),
             const SizedBox(height: 4),
-            Text('${items.length} deliveries saved on this phone', style: const TextStyle(color: C.ink500)),
+            Text('${items.length} deliver${items.length == 1 ? 'y' : 'ies'}, by net session', style: TS.caption),
             const SizedBox(height: 16),
             if (open != null)
               _OpenSessionCard(open, count: items.where((a) => a.sessionId == open.id).length, onTap: () => _open(SessionDetailScreen(session: open)))
@@ -117,6 +130,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
               const Divider(),
               _SessionRow(s, items.where((a) => a.sessionId == s.id).toList(), onTap: () => _open(SessionDetailScreen(session: s))),
             ],
+            if (snap.connectionState != ConnectionState.done) const SkeletonRows(4),
             if (snap.connectionState == ConnectionState.done && items.isEmpty && store.sessions.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(top: 24),
@@ -124,7 +138,7 @@ class _SessionsScreenState extends State<SessionsScreen> {
               ),
             for (final g in groups.entries) ...[
               const SizedBox(height: 20),
-              Eyebrow('${g.key} · not in a session'),
+              Eyebrow('Other · ${g.key}'),
               const SizedBox(height: 6),
               const Divider(),
               for (final a in g.value)

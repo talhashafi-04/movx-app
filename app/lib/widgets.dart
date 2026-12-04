@@ -30,7 +30,11 @@ class PoseFrame extends StatefulWidget {
     this.decodeWidth,
     this.onShown,
     this.elbow = false,
+    this.crop,
   });
+
+  /// Show only this part of the picture, in original-frame pixels (the bowler, on the result stills).
+  final Rect? crop;
   final Analysis a;
   final int frame;
   final bool skeleton;
@@ -104,9 +108,23 @@ class _PoseFrameState extends State<PoseFrame> {
   Widget build(BuildContext context) {
     final a = widget.a;
     final shown = _shown;
+    final crop = widget.crop;
+    final picture = _picture(a, shown);
+    if (crop == null) return AspectRatio(aspectRatio: a.width / a.height, child: picture);
     return AspectRatio(
-      aspectRatio: a.width / a.height,
-      child: Container(
+      aspectRatio: crop.width / crop.height,
+      child: LayoutBuilder(builder: (context, box) {
+        final k = box.maxWidth / crop.width;
+        return ClipRect(
+          child: Stack(children: [
+            Positioned(left: -crop.left * k, top: -crop.top * k, width: a.width * k, height: a.height * k, child: picture),
+          ]),
+        );
+      }),
+    );
+  }
+
+  Widget _picture(Analysis a, int? shown) => Container(
         color: C.film,
         child: Stack(fit: StackFit.expand, children: [
           if (_image != null) RawImage(image: _image!.image, fit: BoxFit.fill),
@@ -127,17 +145,18 @@ class _PoseFrameState extends State<PoseFrame> {
               ),
             ),
         ]),
-      ),
-    );
-  }
+      );
 }
 
 /// A still in full screen: pinch to zoom, step frame by frame, skeleton on or off.
 class FrameViewer extends StatefulWidget {
-  const FrameViewer({super.key, required this.a, required this.frame, required this.title});
+  const FrameViewer({super.key, required this.a, required this.frame, required this.title, this.onUse});
   final Analysis a;
   final int frame;
   final String title;
+
+  /// Set when the frame can be corrected from here: "Use this frame" hands the shown frame back (UX8).
+  final ValueChanged<int>? onUse;
   @override
   State<FrameViewer> createState() => _FrameViewerState();
 }
@@ -185,6 +204,18 @@ class _FrameViewerState extends State<FrameViewer> {
                 child: Text('Back to ${widget.title}', style: TextStyle(color: off == 0 ? Colors.white38 : C.joint))),
             IconButton(onPressed: () => _go(frame + 1), icon: const Icon(Icons.chevron_right, color: Colors.white), tooltip: 'Next frame'),
           ]),
+          if (widget.onUse != null && off != 0)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: C.paper50, foregroundColor: C.ink900),
+                onPressed: () {
+                  widget.onUse!(frame);
+                  Navigator.pop(context);
+                },
+                child: Text('Use frame $frame as ${widget.title}'),
+              ),
+            ),
           const Text('Pinch to zoom', style: TextStyle(color: Colors.white38, fontSize: 12)),
           const SizedBox(height: 8),
         ]),
@@ -301,13 +332,20 @@ class StatusPill extends StatelessWidget {
 /// A delivery's stored extension for list rows: "4.9°" over its verdict word (FR-M4-05). Rows without a
 /// stored measurement (not measured yet) show a dash; visual-only mode shows no number to coaches.
 class ExtensionTag extends StatelessWidget {
-  const ExtensionTag(this.a, {super.key});
+  const ExtensionTag(this.a, {super.key, this.inline = false});
   final Analysis a;
+
+  /// One line ("14.2° · Look closer"), for rows laid out for large text.
+  final bool inline;
   @override
   Widget build(BuildContext context) {
     final m = a.measurement;
     if (Store.instance.settings.visualOnly && Store.instance.account?.role != Role.admin) {
       return const SizedBox.shrink();
+    }
+    if (inline) {
+      return Text('${m?.measured == true ? '${m!.value!.toStringAsFixed(1)}° · ' : ''}${m?.verdict.label ?? 'Not measured'}',
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: m?.verdict == Verdict.lookCloser ? C.ochre : C.ink900));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
       Text(m?.measured == true ? '${m!.value!.toStringAsFixed(1)}°' : '–',
@@ -317,4 +355,35 @@ class ExtensionTag extends StatelessWidget {
           style: TextStyle(fontSize: 11, color: m?.verdict == Verdict.lookCloser ? C.ochre : C.ink500)),
     ]);
   }
+}
+
+/// Grey placeholder rows while a list loads, instead of an empty gap (UX review addition).
+class SkeletonRows extends StatelessWidget {
+  const SkeletonRows(this.count, {super.key});
+  final int count;
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Loading',
+        child: Column(children: [
+          for (var i = 0; i < count; i++)
+            Container(
+              height: 64,
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
+              decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper300))),
+              child: Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                    _bar(140, 12),
+                    const SizedBox(height: 8),
+                    _bar(90, 10),
+                  ]),
+                ),
+                _bar(44, 14),
+              ]),
+            ),
+        ]),
+      );
+
+  static Widget _bar(double w, double h) =>
+      Container(width: w, height: h, decoration: BoxDecoration(color: C.paper200, borderRadius: BorderRadius.circular(R.small)));
 }

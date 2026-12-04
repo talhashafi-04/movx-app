@@ -89,6 +89,35 @@ class Analysis {
     return fresh;
   }
 
+  /// The bowler's box over AH and BR, padded and 3:4, in original-frame pixels, for cropped stills (UX8).
+  /// Null without keypoints or when nobody was found.
+  Rect? bowlerBox() {
+    double? x0, y0, x1, y1;
+    for (final f in {ah, br}) {
+      final k = keypoints(f);
+      if (k == null) continue;
+      for (var j = 0; j < 17; j++) {
+        final x = k[3 * j], y = k[3 * j + 1], c = k[3 * j + 2];
+        if (x == null || y == null || (c ?? 0) < 0.2) continue;
+        x0 = x0 == null ? x : (x < x0 ? x : x0);
+        y0 = y0 == null ? y : (y < y0 ? y : y0);
+        x1 = x1 == null ? x : (x > x1 ? x : x1);
+        y1 = y1 == null ? y : (y > y1 ? y : y1);
+      }
+    }
+    if (x0 == null || y0 == null || x1 == null || y1 == null) return null;
+    final cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    var h = (y1 - y0) * 1.3, w = (x1 - x0) * 1.3;
+    if (w / h > 3 / 4) {
+      h = w * 4 / 3;
+    } else {
+      w = h * 3 / 4;
+    }
+    if (w >= width || h >= height) return null;
+    final l = (cx - w / 2).clamp(0.0, width - w), t = (cy - h / 2).clamp(0.0, height - h);
+    return Rect.fromLTWH(l, t, w, h);
+  }
+
   /// The pose model that made the keypoints, and its file hash when known; trends only compare like with like.
   String get poseModel => json['pass2Model'] as String? ?? '';
 

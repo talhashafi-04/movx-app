@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import 'screens/admin.dart';
 import 'screens/analyze.dart';
+import 'demo.dart';
 import 'screens/home.dart';
 import 'screens/learn.dart';
 import 'screens/sessions.dart';
@@ -66,7 +67,7 @@ class _RootState extends State<Root> {
       );
 }
 
-/// Coach tabs: Home, Analyze, Squad, Sessions, Learn.
+/// Coach tabs: Home, Analyze, Squad, History. "How to film" opens from Home and Analyze.
 class Shell extends StatefulWidget {
   const Shell({super.key});
   static void goTab(BuildContext context, int i) => context.findAncestorStateOfType<_ShellState>()?.go(i);
@@ -82,12 +83,47 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> {
   int tab = 0;
-  int sessionsVersion = 0;
 
   @override
   void initState() {
     super.initState();
     if (!kIsWeb) WidgetsBinding.instance.addPostFrameCallback((_) => _showLastCrash());
+    if (Store.instance.welcome) WidgetsBinding.instance.addPostFrameCallback((_) => _welcome());
+  }
+
+  /// First run: what movx is (the one onboarding disclaimer), then the demo result, then How to film, so a
+  /// new coach sees a real result in under 2 minutes (UX add, ICE 16).
+  Future<void> _welcome() async {
+    Store.instance.welcome = false;
+    final go = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Welcome, ${Store.instance.account?.name ?? 'coach'}', style: TS.title),
+            const SizedBox(height: 8),
+            const Text(
+                'movx measures how much the bowling arm straightens between arm horizontal and release, from one side-on '
+                '240 fps video, on this phone.',
+                style: TS.small),
+            const SizedBox(height: 8),
+            const Text(disclaimer, style: TS.caption),
+            const SizedBox(height: 16),
+            const Text('1. See a finished result on the demo clip (about a minute).', style: TS.small),
+            const Text('2. Read how to film, then record your first bowler.', style: TS.small),
+            const SizedBox(height: 16),
+            FilledButton(onPressed: () => Navigator.pop(c, 'demo'), child: const Text('Run the demo clip')),
+            TextButton(onPressed: () => Navigator.pop(c, 'film'), child: const Text('Show me how to film first')),
+          ]),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (go == 'demo') await Demo.run(context);
+    if (!mounted) return;
+    if (go != null) await Navigator.push(context, MaterialPageRoute(builder: (_) => const LearnScreen()));
   }
 
   Future<void> _showLastCrash() async {
@@ -112,23 +148,16 @@ class _ShellState extends State<Shell> {
       ),
     );
   }
-  void go(int i) => setState(() {
-        tab = i;
-        sessionsVersion++;
-      });
+  void go(int i) => setState(() => tab = i);
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      HomeScreen(key: ValueKey('home$sessionsVersion')),
-      const AnalyzeScreen(),
-      SquadScreen(key: ValueKey('squad$sessionsVersion')),
-      SessionsScreen(key: ValueKey('sessions$sessionsVersion')),
-      const LearnScreen(),
-    ];
     return Scaffold(
-      // Only the open tab is built, so each visit shows fresh data without the hidden tabs loading too.
-      body: SafeArea(child: pages[tab]),
+      // Tabs stay alive, so switching keeps scroll position and doesn't reload; lists share Store's one cached
+      // deliveries list, which reloads only when a delivery changes.
+      body: SafeArea(
+        child: IndexedStack(index: tab, children: const [HomeScreen(), AnalyzeScreen(), SquadScreen(), SessionsScreen()]),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
         onDestinationSelected: go,
@@ -136,8 +165,7 @@ class _ShellState extends State<Shell> {
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
           NavigationDestination(icon: Icon(Icons.camera_outlined), selectedIcon: Icon(Icons.camera), label: 'Analyze'),
           NavigationDestination(icon: Icon(Icons.groups_outlined), selectedIcon: Icon(Icons.groups), label: 'Squad'),
-          NavigationDestination(icon: Icon(Icons.menu_book_outlined), selectedIcon: Icon(Icons.menu_book), label: 'Sessions'),
-          NavigationDestination(icon: Icon(Icons.school_outlined), selectedIcon: Icon(Icons.school), label: 'Learn'),
+          NavigationDestination(icon: Icon(Icons.history), selectedIcon: Icon(Icons.history), label: 'History'),
         ],
       ),
     );

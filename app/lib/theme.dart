@@ -24,6 +24,22 @@ class C {
   static const film = Color(0xFF0B1019);
 }
 
+/// Two corner radii (design audit): cards, sheets and buttons use [card]; chips, pills and stills use [small].
+class R {
+  static const card = 10.0, small = 4.0;
+}
+
+/// The six-step type scale (UX7): 34, 26, 19, 16, 14, 12. Screens use these instead of their own sizes,
+/// and they scale with the system text size.
+class TS {
+  static const display = TextStyle(fontSize: 34, height: 1.05, fontWeight: FontWeight.w800, color: C.ink900);
+  static const title = TextStyle(fontSize: 26, height: 1.15, fontWeight: FontWeight.w700, color: C.ink900);
+  static const heading = TextStyle(fontSize: 19, height: 1.25, fontWeight: FontWeight.w600, color: C.ink900);
+  static const body = TextStyle(fontSize: 16, height: 1.45, color: C.ink900);
+  static const small = TextStyle(fontSize: 14, height: 1.4, color: C.ink700);
+  static const caption = TextStyle(fontSize: 12, height: 1.4, color: C.ink500);
+}
+
 /// Component text styles don't inherit ThemeData.fontFamily, so each names Hanken Grotesk (UX6).
 const font = 'HankenGrotesk';
 
@@ -40,6 +56,14 @@ ThemeData buildTheme() {
     ),
     scaffoldBackgroundColor: C.paper50,
     fontFamily: 'HankenGrotesk',
+    textTheme: const TextTheme(
+      displaySmall: TS.display,
+      headlineMedium: TS.title,
+      titleLarge: TS.heading,
+      bodyLarge: TS.body,
+      bodyMedium: TS.small,
+      bodySmall: TS.caption,
+    ),
   );
   return base.copyWith(
     appBarTheme: const AppBarTheme(
@@ -55,7 +79,7 @@ ThemeData buildTheme() {
         backgroundColor: C.leather700,
         foregroundColor: C.paper50,
         minimumSize: const Size.fromHeight(52),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card)),
         textStyle: const TextStyle(fontFamily: font, fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
@@ -64,12 +88,35 @@ ThemeData buildTheme() {
         foregroundColor: C.leather700,
         minimumSize: const Size.fromHeight(48),
         side: const BorderSide(color: C.paper300),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card)),
         textStyle: const TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600),
       ),
     ),
+    // The one secondary style: quiet ink text, full-width tap target (UX review addition).
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(textStyle: const TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600)),
+      style: TextButton.styleFrom(
+        foregroundColor: C.ink700,
+        minimumSize: const Size(48, 44),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card)),
+        textStyle: const TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: C.paper100,
+      selectedColor: C.paper300,
+      side: const BorderSide(color: C.paper300),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.small)),
+      labelStyle: const TextStyle(fontFamily: font, fontSize: 14, color: C.ink900),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: SegmentedButton.styleFrom(
+        foregroundColor: C.ink700,
+        selectedForegroundColor: C.paper50,
+        selectedBackgroundColor: C.leather700,
+        side: const BorderSide(color: C.paper300),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card)),
+        textStyle: const TextStyle(fontFamily: font, fontSize: 14, fontWeight: FontWeight.w600),
+      ),
     ),
     snackBarTheme: const SnackBarThemeData(contentTextStyle: TextStyle(fontFamily: font, fontSize: 14, color: C.paper50)),
     navigationBarTheme: NavigationBarThemeData(
@@ -102,7 +149,7 @@ class SectionHeading extends StatelessWidget {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               if (eyebrow != null) ...[Eyebrow(eyebrow!), const SizedBox(height: 4)],
-              Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900)),
+              Text(title, style: TS.heading),
             ]),
           ),
           ?action,

@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import '../theme.dart';
 
+/// How to film a delivery, and what movx measures. Opened from Home and Analyze.
 class LearnScreen extends StatelessWidget {
   const LearnScreen({super.key});
   @override
-  Widget build(BuildContext context) => ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: const [
-        Text('Capture guide', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: C.ink900)),
-        SizedBox(height: 8),
+  Widget build(BuildContext context) => Scaffold(
+      appBar: AppBar(title: const Text('How to film')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: const [
         Text('Start with camera position. A stable, side-on view keeps the shoulder, elbow and wrist separated in the image.',
             style: TextStyle(color: C.ink700, height: 1.5)),
         SizedBox(height: 20),
@@ -20,16 +21,14 @@ class LearnScreen extends StatelessWidget {
         _Item('04', 'Use good light', 'Bright, even light keeps 240 fps frames sharp. Avoid filming into the sun.'),
         _Item('05', 'Start and stop', 'Start recording during the run-up and stop after the follow-through. movx finds the delivery itself.'),
         SizedBox(height: 20),
-        SectionHeading('What movx measures in V1', eyebrow: 'About'),
+        SectionHeading('What movx measures', eyebrow: 'About'),
         SizedBox(height: 8),
         Text(
             'movx finds two moments in the delivery: Arm Horizontal (AH), when the bowling upper arm is level, and Ball Release (BR). '
             'It scans the whole clip with a small pose model, then measures about 150 frames around the delivery with a larger one, '
             'and a temporal model trained on labelled 240 fps deliveries picks the AH and BR frames. Elbow extension is the elbow angle at BR minus its smallest value between AH and BR, from the 2D pose.',
             style: TextStyle(color: C.ink700, height: 1.5)),
-        SizedBox(height: 20),
-        Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
-      ]);
+      ]));
 }
 
 class _Item extends StatelessWidget {

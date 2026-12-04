@@ -274,7 +274,11 @@ class Store extends ChangeNotifier {
   // ---- account
 
   /// Use movx on this phone only. Brings back the squad from the last time, if there was one.
+  /// Set when a coach has just started on this phone: the shell shows the first-run welcome once (UX add).
+  bool welcome = false;
+
   Future<void> startOnPhone({required String name, String academy = ''}) async {
+    welcome = true;
     await _takeOver(Account.phoneId);
     account = Account(Account.phone(name: name.trim(), academy: academy.trim()));
     await _db.putDoc('account', account!.json);
@@ -525,6 +529,18 @@ class Store extends ChangeNotifier {
     if (syncOf(a) != SyncState.local) await _enqueue('deleteDelivery', a.id);
   }
 
+  Future<List<Analysis>>? _cached;
+
+  /// One shared deliveries list for the tabs (kept alive in an IndexedStack), loaded once and again only
+  /// after [deliveriesChanged], so switching tabs doesn't reload every list (UX code findings).
+  Future<List<Analysis>> cachedDeliveries() => _cached ??= deliveries();
+
+  /// Something added, changed or removed a delivery: the next [cachedDeliveries] loads again.
+  void deliveriesChanged() {
+    _cached = null;
+    notifyListeners();
+  }
+
   /// This coach's deliveries: everything saved on this phone, plus anything on the server from other
   /// phones or an earlier install. Admin reviews on the server show up on the phone's copies too.
   Future<List<Analysis>> deliveries() async {
@@ -604,7 +620,9 @@ class Store extends ChangeNotifier {
 
   /// Sends the outbox now. Safe to call any time; every request is an idempotent upsert or delete.
   Future<void> sync() async {
+    final before = _outbox.length;
     await _flush();
+    if (_outbox.length != before) _cached = null;
     notifyListeners();
   }
 

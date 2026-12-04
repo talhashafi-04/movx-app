@@ -22,9 +22,9 @@ class SquadScreen extends StatefulWidget {
 }
 
 class _SquadScreenState extends State<SquadScreen> {
-  late Future<List<Analysis>> all = Store.instance.deliveries();
+  Future<List<Analysis>> get all => Store.instance.cachedDeliveries();
 
-  void _refresh() => setState(() => all = Store.instance.deliveries());
+  void _refresh() => Store.instance.deliveriesChanged();
 
   Future<void> _open(Widget page) async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => page));

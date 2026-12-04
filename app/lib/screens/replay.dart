@@ -20,7 +20,7 @@ class ReplayScreen extends StatefulWidget {
 class _ReplayScreenState extends State<ReplayScreen> {
   Analysis get a => widget.analysis;
   late int frame = widget.ah;
-  bool skeleton = true, labels = false, markers = true;
+  bool skeleton = true, labels = false;
   Timer? timer;
   int shown = -1; // last frame whose picture is on screen
   int fps = 30; // display rate: 30 = 8x slower than real time for 240 fps footage
@@ -83,59 +83,66 @@ class _ReplayScreenState extends State<ReplayScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final mark = frame == widget.ah ? ' · AH' : (frame == widget.br ? ' · BR' : '');
     return Scaffold(
-      appBar: AppBar(title: const Text('Annotated replay')),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(3),
-          child: PoseFrame(
-              a: a,
-              frame: frame,
-              skeleton: skeleton,
-              labels: labels,
-              decodeWidth: _decodeWidth,
-              onShown: (f) => shown = f,
-              tag: (f) => 'Frame $f${f == widget.ah ? ' · AH' : (f == widget.br ? ' · BR' : '')}'),
+      // Two icon toggles instead of a settings list, and the video edge to edge (UX remove list).
+      appBar: AppBar(title: const Text('Replay'), actions: [
+        IconButton(
+            tooltip: skeleton ? 'Hide skeleton' : 'Show skeleton',
+            onPressed: () => setState(() => skeleton = !skeleton),
+            icon: Icon(Icons.accessibility_new, color: skeleton ? C.joint : C.ink300)),
+        IconButton(
+            tooltip: labels ? 'Hide joint labels' : 'Show joint labels',
+            onPressed: () => setState(() => labels = !labels),
+            icon: Icon(Icons.label_outline, color: labels ? C.joint : C.ink300)),
+      ]),
+      body: ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+        PoseFrame(
+            a: a,
+            frame: frame,
+            skeleton: skeleton,
+            labels: labels,
+            elbow: skeleton,
+            crop: _crop,
+            decodeWidth: _decodeWidth,
+            onShown: (f) => shown = f,
+            tag: (f) => 'Frame $f${f == widget.ah ? ' · AH' : (f == widget.br ? ' · BR' : '')}'),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Semantics(
+              label: 'Timeline, frame $frame of ${a.windowStart} to ${a.windowEnd}$mark',
+              slider: true,
+              child: _Timeline(start: a.windowStart, end: a.windowEnd, frame: frame, ah: widget.ah, br: widget.br, onScrub: _go),
+            ),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              IconButton(onPressed: () => _go(frame - 10), icon: const Icon(Icons.keyboard_double_arrow_left), tooltip: '10 frames back'),
+              IconButton(onPressed: () => _go(frame - 1), icon: const Icon(Icons.chevron_left), tooltip: 'Previous frame'),
+              IconButton.filled(
+                  onPressed: _play,
+                  tooltip: timer == null ? 'Play' : 'Pause',
+                  icon: Icon(timer == null ? Icons.play_arrow : Icons.pause),
+                  style: IconButton.styleFrom(backgroundColor: C.leather700)),
+              IconButton(onPressed: () => _go(frame + 1), icon: const Icon(Icons.chevron_right), tooltip: 'Next frame'),
+              IconButton(onPressed: () => _go(frame + 10), icon: const Icon(Icons.keyboard_double_arrow_right), tooltip: '10 frames on'),
+            ]),
+            Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              ActionChip(label: const Text('Jump to AH'), onPressed: () => _go(widget.ah)),
+              ActionChip(label: const Text('Jump to BR'), onPressed: () => _go(widget.br)),
+              SegmentedButton<int>(
+                showSelectedIcon: false,
+                segments: const [ButtonSegment(value: 30, label: Text('1/8')), ButtonSegment(value: 10, label: Text('1/24'))],
+                selected: {fps},
+                onSelectionChanged: (v) => setState(() => fps = v.first),
+              ),
+            ]),
+          ]),
         ),
-        const SizedBox(height: 12),
-        _Timeline(
-          start: a.windowStart,
-          end: a.windowEnd,
-          frame: frame,
-          ah: markers ? widget.ah : null,
-          br: markers ? widget.br : null,
-          onScrub: _go,
-        ),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          IconButton(onPressed: () => _go(frame - 10), icon: const Icon(Icons.keyboard_double_arrow_left), tooltip: '10 frames back'),
-          IconButton(onPressed: () => _go(frame - 1), icon: const Icon(Icons.chevron_left), tooltip: 'Previous frame'),
-          IconButton.filled(
-              onPressed: _play,
-              icon: Icon(timer == null ? Icons.play_arrow : Icons.pause),
-              style: IconButton.styleFrom(backgroundColor: C.leather700)),
-          IconButton(onPressed: () => _go(frame + 1), icon: const Icon(Icons.chevron_right), tooltip: 'Next frame'),
-          IconButton(onPressed: () => _go(frame + 10), icon: const Icon(Icons.keyboard_double_arrow_right), tooltip: '10 frames on'),
-        ]),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          ActionChip(label: const Text('Jump to AH'), onPressed: () => _go(widget.ah)),
-          const SizedBox(width: 8),
-          ActionChip(label: const Text('Jump to BR'), onPressed: () => _go(widget.br)),
-          const SizedBox(width: 8),
-          ChoiceChip(
-            label: Text(fps == 30 ? '1/8 speed' : '1/24 speed'),
-            selected: false,
-            onSelected: (_) => setState(() => fps = fps == 30 ? 10 : 30),
-          ),
-        ]),
-        const SizedBox(height: 16),
-        const SectionHeading('Overlays', eyebrow: 'Video annotations'),
-        const SizedBox(height: 4),
-        SwitchListTile(value: skeleton, onChanged: (v) => setState(() => skeleton = v), title: const Text('Skeleton'), contentPadding: EdgeInsets.zero),
-        SwitchListTile(value: labels, onChanged: (v) => setState(() => labels = v), title: const Text('Joint labels'), contentPadding: EdgeInsets.zero),
-        SwitchListTile(value: markers, onChanged: (v) => setState(() => markers = v), title: const Text('Event markers'), contentPadding: EdgeInsets.zero),
       ]),
     );
   }
+
+  late final Rect? _crop = a.bowlerBox();
 }
 
 class _Timeline extends StatelessWidget {

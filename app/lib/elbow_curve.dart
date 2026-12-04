@@ -17,10 +17,16 @@ class ElbowCurve extends StatelessWidget {
   final bool showReference;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-        height: height,
-        width: double.infinity,
-        child: CustomPaint(painter: _CurvePainter(e, showReference)),
+  Widget build(BuildContext context) => Semantics(
+        label: e.measured
+            ? 'Elbow angle curve. Most bent ${e.thetaMin!.round()} degrees at frame ${e.tMin}, '
+                '${e.thetaBr!.round()} degrees at release${showReference ? ', ${e.value!.toStringAsFixed(1)} degrees of extension' : ''}.'
+            : 'Elbow angle curve. ${e.problem ?? ''}',
+        child: SizedBox(
+          height: height,
+          width: double.infinity,
+          child: CustomPaint(painter: _CurvePainter(e, showReference)),
+        ),
       );
 }
 
@@ -81,12 +87,12 @@ class _CurvePainter extends CustomPainter {
     if (showReference && e.thetaMin != null) {
       final ry = y(e.thetaMin! + Elbow.reference);
       final dash = Paint()
-        ..color = C.ochre
+        ..color = C.ink500
         ..strokeWidth = 1.2;
       for (var xx = x(e.ah); xx < x(e.br); xx += 6) {
         canvas.drawLine(Offset(xx, ry), Offset(math.min(xx + 3, x(e.br)), ry), dash);
       }
-      label('+${Elbow.reference.round()}°', Offset(x(e.ah) + 3, ry - 13), color: C.ochre);
+      label('+${Elbow.reference.round()}°', Offset(x(e.ah) + 3, ry - 13), color: C.ink500);
     }
     // the curve, broken where the arm is missing
     final line = Paint()
