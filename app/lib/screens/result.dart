@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import '../demo.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -40,7 +41,8 @@ class _ResultScreenState extends State<ResultScreen> {
   late int ah = a.ah, br = a.br;
   bool busy = false;
   bool get dirty => ah != a.ah || br != a.br;
-  bool get coach => Store.instance.account?.role == Role.coach && !widget.review;
+  bool get demo => Demo.isDemo(a);
+  bool get coach => Store.instance.account?.role == Role.coach && !widget.review && !demo;
 
   @override
   void initState() {
@@ -275,7 +277,8 @@ class _ResultScreenState extends State<ResultScreen> {
           const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
               style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
         ],
-        if (widget.review) _reviewPanel() else if (dirty) ...[
+        if (demo) _demoCard(),
+        if (widget.review) _reviewPanel() else if (dirty && !demo) ...[
           const SizedBox(height: 12),
           FilledButton(onPressed: _save, child: const Text('Save correction')),
         ] else if (a.corrected) ...[
@@ -298,6 +301,43 @@ class _ResultScreenState extends State<ResultScreen> {
         ),
         const SizedBox(height: 12),
         const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
+      ]),
+    );
+  }
+
+  /// The demo clip's hand labels next to what the pipeline found, so the run can be checked on the spot.
+  Widget _demoCard() {
+    final d = a.json['demo'] as Map<String, dynamic>;
+    final lah = d['ah'] as int, lbr = d['br'] as int;
+    String off(int found, int label) {
+      final n = found - label;
+      return n == 0 ? 'exact' : '${n.abs()} frame${n.abs() == 1 ? '' : 's'} ${n > 0 ? 'late' : 'early'}';
+    }
+
+    Widget row(String k, int found, int label) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            SizedBox(width: 120, child: Text(k, style: const TextStyle(fontSize: 13, color: C.ink700))),
+            Expanded(
+                child: Text('labelled $label, found $found (${off(found, label)})',
+                    style: const TextStyle(fontSize: 13, color: C.ink900, fontFamily: 'monospace'))),
+          ]),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Demo clip, known answer', style: TextStyle(fontWeight: FontWeight.w600, color: C.ink900)),
+        const SizedBox(height: 4),
+        Text('Test-set delivery (${d['clip']}), never used in training. Frames labelled by hand at 240 fps.',
+            style: const TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+        const SizedBox(height: 8),
+        row('Arm horizontal', a.detectedAh, lah),
+        row('Ball release', a.detectedBr, lbr),
+        const SizedBox(height: 4),
+        const Text('At 240 fps one frame is about 4 ms. Not saved to your squad or sessions.',
+            style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
       ]),
     );
   }

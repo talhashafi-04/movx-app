@@ -12,6 +12,9 @@ abstract class Backend {
   bool get recordsHighSpeed;
   Future<String?> pickVideo();
   Future<String?> recordVideo();
+
+  /// Makes the bundled demo clip's bytes analysable and returns the handle to pass to [analyze].
+  Future<String> putDemoVideo(Uint8List bytes);
   Future<String> analyze(String video, String pass2Model);
   Future<void> cancel();
 

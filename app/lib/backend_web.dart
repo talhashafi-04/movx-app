@@ -48,6 +48,13 @@ class WebBackend extends Backend {
   Future<String?> recordVideo() => _choose(camera: true);
 
   @override
+  Future<String> putDemoVideo(Uint8List bytes) async {
+    const key = 'file:demo';
+    _files[key] = web.File([bytes.toJS].toJS, 'movx-demo.mp4', web.FilePropertyBag(type: 'video/mp4'));
+    return key;
+  }
+
+  @override
   Future<String> analyze(String video, String pass2Model) {
     final f = _files.remove(video)!;
     final form = web.FormData()

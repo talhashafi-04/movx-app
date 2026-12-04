@@ -25,6 +25,14 @@ class NativeBackend extends Backend {
   @override
   Future<String?> recordVideo() => _ch.invokeMethod<String>('recordVideo');
   @override
+  Future<String> putDemoVideo(Uint8List bytes) async {
+    // A file next to the analyses (not a folder, so it is never listed as one).
+    final f = File(await _dir('.demo.mp4'));
+    if (!await f.exists() || await f.length() != bytes.length) await f.writeAsBytes(bytes, flush: true);
+    return Uri.file(f.path).toString();
+  }
+
+  @override
   Future<String> analyze(String video, String pass2Model) async =>
       (await _ch.invokeMethod<String>('analyze', {'uri': video, 'pass2Model': pass2Model}))!;
   @override

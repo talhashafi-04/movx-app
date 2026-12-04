@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../main.dart';
+import '../demo.dart';
 import '../pipeline.dart';
 import '../brand.dart';
 import '../role_widgets.dart';
@@ -55,6 +56,12 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () => Shell.goTab(context, 4),
             icon: const Icon(Icons.photo_camera_outlined, size: 18),
             label: const Text('Camera positioning guide'),
+            style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
+          ),
+          TextButton.icon(
+            onPressed: () => Demo.run(context),
+            icon: const Icon(Icons.movie_outlined, size: 18),
+            label: const Text('Try the demo clip'),
             style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
           ),
           const SizedBox(height: 20),

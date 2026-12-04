@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../demo.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -94,6 +95,15 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       FilledButton.icon(onPressed: () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
       const SizedBox(height: 10),
       OutlinedButton.icon(onPressed: () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
+      const SizedBox(height: 4),
+      TextButton.icon(
+        onPressed: () => Demo.run(context),
+        icon: const Icon(Icons.movie_outlined, size: 18),
+        label: const Text('Try the demo clip'),
+        style: TextButton.styleFrom(foregroundColor: C.ink700, minimumSize: const Size.fromHeight(44)),
+      ),
+      const Text('A labelled test delivery that ships with the app, so you can see a full run and check it against the answer.',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
       const SizedBox(height: 24),
       const Eyebrow('Analysis mode'),
       const SizedBox(height: 4),
@@ -175,8 +185,12 @@ class _GuidePainter extends CustomPainter {
 
 /// Named stages while the phone works (FR6, FR14), then the result or a rejection (FR13).
 class ProcessingScreen extends StatefulWidget {
-  const ProcessingScreen({super.key, required this.uri, required this.pass2Model, this.bowlerId, this.sessionId});
+  const ProcessingScreen(
+      {super.key, required this.uri, required this.pass2Model, this.bowlerId, this.sessionId, this.demo = false});
   final String uri;
+
+  /// The bundled demo clip: the result is kept out of the squad, lists and uploads.
+  final bool demo;
   final String pass2Model;
   final String? bowlerId, sessionId;
   @override
@@ -206,6 +220,21 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
     if (p.state == RunState.done && p.runId != null) {
       final a = await p.load(p.runId!);
       if (!mounted || a == null) return;
+      if (widget.demo) {
+        final st = Store.instance.settings;
+        a.json
+          ..['coachId'] = Demo.coachId
+          ..['source'] = 'Demo clip'
+          ..['demo'] = Demo.tag()
+          ..['minScore'] = st.minScore
+          ..['maxSpread'] = st.maxSpread;
+        await p.backend.save(a.id, a.json);
+        await p.backend.writeStore('demo', {'id': a.id});
+        if (!mounted) return;
+        p.state = RunState.idle;
+        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));
+        return;
+      }
       // Link the result to the bowler and session, and record the thresholds it is judged with (FR-M5-03).
       final st = Store.instance.settings;
       a.json
