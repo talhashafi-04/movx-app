@@ -120,6 +120,18 @@ def correct(db: Session, user: User, delivery_id: str, body: CorrectionIn, if_ma
     return d
 
 
+def put_measurement(db: Session, user: User, delivery_id: str, m: MeasurementIn) -> Delivery:
+    """The phone measured the delivery again (new policy or algorithm). Only the measurement changes: no
+    marks, no corrected frames and no version check, since nothing the coach or admin set is touched."""
+    d = need(owned(db, Delivery, delivery_id, user, write=True))
+    if (m.ah, m.br) != (d.final_ah if d.label_ah is None else d.label_ah, d.final_br if d.label_br is None else d.label_br):
+        raise _bad("The measurement is for other frames than this delivery's.")
+    _put_measurement(db, d, m)
+    db.commit()
+    db.refresh(d)
+    return d
+
+
 def review(db: Session, admin: User, delivery_id: str, body: ReviewIn) -> Delivery:
     """Admin confirms the AH/BR label and sorts the clip into clean, degraded or reject (UC5, FR-M1-03)."""
     d = need(owned(db, Delivery, delivery_id, admin, write=False))

@@ -140,7 +140,7 @@ class MeasurementService {
       } else if (!a.remote) {
         await refresh(a);
         // An uploaded delivery measured again (new policy or algorithm): the server copy follows.
-        if (m != null && a.json['sync'] == 'uploaded') await Store.instance.outbox.enqueue('correction', a.id, flush: false);
+        if (m != null && a.json['sync'] == 'uploaded') await Store.instance.outbox.enqueue('measurement', a.id, flush: false);
       }
     }
   }

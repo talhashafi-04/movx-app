@@ -37,4 +37,10 @@ void main() {
     expect([a.json['serverVersion'], a.json['correctedAh']], [3, 12]);
     expect(DeliveryRepository.merge(a, {'id': 'd', 'version': 3, 'reviewedAt': 5, 'correctedAh': 12, 'correctedBr': null}), isFalse);
   });
+
+  test('a delivery with a waiting change keeps its version, so a stale change still gets its 409', () {
+    final a = Analysis({'id': 'd', 'ah': 10, 'br': 20, 'serverVersion': 1});
+    DeliveryRepository.merge(a, {'id': 'd', 'version': 2, 'reviewedAt': 5, 'correctedAh': 12}, waiting: true);
+    expect([a.json['serverVersion'], a.json['correctedAh']], [1, null]);
+  });
 }

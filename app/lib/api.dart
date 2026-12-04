@@ -230,6 +230,9 @@ class Api {
       await _json('PATCH', '/deliveries/$id/correction',
           json: {'correctedAh': ah, 'correctedBr': br, 'measurement': ?measurement}, ifMatch: ifMatch) as Map<String, dynamic>;
 
+  /// A re-measurement after a policy or algorithm change: only the measurement changes on the server.
+  Future<void> putMeasurement(String id, Map<String, dynamic> m) => _json('PUT', '/deliveries/$id/measurement', json: m);
+
   /// A rejected or failed run, without frames (FR-M5-04). Safe to retry.
   Future<void> putAttempt(String id, Map<String, dynamic> body) => _json('PUT', '/attempts/$id', json: body);
   Future<Map<String, dynamic>> review(String id,

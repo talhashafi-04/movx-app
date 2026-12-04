@@ -13,7 +13,8 @@ from .. import media
 from ..config import get_settings
 from ..deps import DB, AdminUser, CurrentUser
 from ..models import Delivery
-from ..schemas import CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, ReviewIn, ScreeningSettings
+from ..schemas import (CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, MeasurementIn, ReviewIn,
+                       ScreeningSettings)
 from ..services import deliveries
 from ..services.deliveries import need
 from ..services.rows import owned, parse_if_match, since
@@ -155,6 +156,12 @@ def correct(body: CorrectionIn, db: DB, user: CurrentUser, delivery_id: ClientId
     d = deliveries.correct(db, user, delivery_id, body, parse_if_match(if_match))
     response.headers["ETag"] = f'"{d.version}"'
     return summary(d, policy=screening(db))
+
+
+@router.put("/{delivery_id}/measurement", response_model=DeliverySummary)
+def put_measurement(body: MeasurementIn, db: DB, user: CurrentUser, delivery_id: ClientId):
+    """A re-measurement after a policy or algorithm change; touches nothing but the measurement."""
+    return summary(deliveries.put_measurement(db, user, delivery_id, body), policy=screening(db))
 
 
 @router.post("/{delivery_id}/review", response_model=DeliverySummary)

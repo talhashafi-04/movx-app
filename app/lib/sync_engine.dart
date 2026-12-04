@@ -32,6 +32,7 @@ abstract class SyncCommand {
     'delivery': UploadDelivery.new,
     'deliveryInfo': PutDeliveryInfo.new,
     'correction': PutCorrection.new,
+    'measurement': PutMeasurement.new,
     'attempt': PutAttempt.new,
     'deleteDelivery': DeleteDelivery.new,
   };
@@ -180,6 +181,21 @@ class PutCorrection extends SyncCommand {
       a.json['serverVersion'] = saved['version'];
       await a.save();
     });
+  }
+}
+
+/// The delivery measured again after a policy or algorithm change. Unlike a correction it moves no frames and
+/// adds no marks, so a reviewed delivery's history stays the admin's (architecture review of 1.17).
+class PutMeasurement extends SyncCommand {
+  const PutMeasurement(super.id);
+  @override
+  String get kind => 'measurement';
+  @override
+  Future<void> send(Api api, Store store) async {
+    final a = await Pipeline.instance.load(id);
+    final m = a?.measurement;
+    if (a == null || m == null) return;
+    await _ignore404(() => api.putMeasurement(id, m.json));
   }
 }
 

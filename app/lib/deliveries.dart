@@ -48,7 +48,9 @@ class DeliveryRepository {
       _pulledTo ??= 0;
       for (final a in local) {
         final r = _remote[a.id];
-        if (r != null && merge(a, r)) await a.save();
+        // A change still waiting to be sent keeps the version it was made on, so it gets its 409 if another
+        // device changed the row since (the same rule as squad rows).
+        if (r != null && merge(a, r, waiting: store.outbox.waitingIds.contains(a.id))) await a.save();
       }
       final localIds = local.map((a) => a.id).toSet();
       final all = [
@@ -65,7 +67,7 @@ class DeliveryRepository {
 
   /// Copies what the server owns onto the phone's copy: the review, the admin's frames once reviewed, the
   /// upload state and the row version, so the next change sends a current If-Match. True when changed.
-  static bool merge(Analysis a, Map<String, dynamic> r) {
+  static bool merge(Analysis a, Map<String, dynamic> r, {bool waiting = false}) {
     var changed = false;
     void take(String k, [String? from]) {
       final v = r[from ?? k];
@@ -75,14 +77,16 @@ class DeliveryRepository {
       }
     }
 
-    for (final k in ['bin', 'reviewedAt', 'reviewedBy']) {
-      take(k);
+    if (!waiting) {
+      for (final k in ['bin', 'reviewedAt', 'reviewedBy']) {
+        take(k);
+      }
+      if (r['reviewedAt'] != null) {
+        take('correctedAh');
+        take('correctedBr');
+      }
+      if (r['version'] != null) take('serverVersion', 'version');
     }
-    if (r['reviewedAt'] != null) {
-      take('correctedAh');
-      take('correctedBr');
-    }
-    if (r['version'] != null) take('serverVersion', 'version');
     if (a.json['sync'] != 'uploaded' && (r['framesUploaded'] as int? ?? 0) > 0) {
       a.json['sync'] = 'uploaded';
       changed = true;

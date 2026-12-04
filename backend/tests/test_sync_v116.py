@@ -136,3 +136,22 @@ def test_coach_change_after_review_needs_the_new_version(client, admin, coach):
     assert r.status_code == 409
     r = client.put(f"{V}/deliveries/d1", json=delivery_body(bid, deliveryType="Yorker"), headers={**h, "If-Match": str(v + 1)})
     assert r.status_code == 200 and r.json()["deliveryType"] == "Yorker"
+
+
+def test_remeasure_touches_only_the_measurement(client, admin, coach):
+    """Architecture review A: a re-measurement after a policy change must not add coach marks or move frames."""
+    h, ha = auth(coach["accessToken"]), auth(admin["accessToken"])
+    bid = bowler(client, coach["accessToken"])
+    client.put(f"{V}/deliveries/d1", json=delivery_body(bid), headers=h)
+    client.post(f"{V}/deliveries/d1/review", json={"ah": 273, "br": 277, "bin": "clean"}, headers=ha)
+    before = client.get(f"{V}/deliveries/d1/history", headers=h).json()
+    m = {"algorithm": "elbow-2d-3", "ah": 273, "br": 277, "value": 7.5, "verdict": "clear", "policyVersion": 4}
+    r = client.put(f"{V}/deliveries/d1/measurement", json=m, headers=h)
+    assert r.status_code == 200 and r.json()["measurement"]["value"] == 7.5
+    assert client.get(f"{V}/deliveries/d1/history", headers=h).json() == before
+    from movx_api.db import session
+    from movx_api.models import Delivery
+    with session() as db:
+        d = db.get(Delivery, "d1")
+        assert (d.corrected_ah, d.corrected_br, d.label_ah) == (None, None, 273)
+    assert client.put(f"{V}/deliveries/d1/measurement", json={**m, "ah": 272}, headers=h).status_code == 422
