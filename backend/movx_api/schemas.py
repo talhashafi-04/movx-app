@@ -110,6 +110,21 @@ class SessionOut(SessionIn):
 
 # ---- deliveries
 
+class MeasurementIn(BaseModel):
+    """The app's Measurement.json (measurement.dart), kept as sent; the columns are for queries."""
+
+    model_config = ConfigDict(extra="allow")
+    method: str = Field(default="2d", max_length=8)
+    algorithm: str = Field(max_length=40)
+    ah: int
+    br: int
+    value: float | None = None
+    bandLo: float | None = None
+    bandHi: float | None = None
+    verdict: Literal["clear", "lookCloser", "cantTell"]
+    poseModel: str = Field(default="", max_length=120)
+
+
 class DeliveryIn(Camel):
     """What the app uploads after an analysis (its result.json, minus the review fields)."""
 
@@ -138,6 +153,16 @@ class DeliveryIn(Camel):
     pass2_ms: int = 0
     app_version: str = Field(default="", max_length=40)
     keypoints: list[float | None]
+    # 1.13: capture, policy and model provenance, and the phone's measurement. Older phones send none.
+    capture_fps: float | None = None
+    play_fps: float | None = None
+    fps: float | None = None
+    fps_assumed: bool | None = None
+    duration_ms: int | None = None
+    arm_visibility: float | None = None
+    policy_version: int | None = None
+    models: dict[str, str] | None = None
+    measurement: MeasurementIn | None = None
 
     @field_validator("keypoints")
     @classmethod
@@ -145,6 +170,23 @@ class DeliveryIn(Camel):
         if len(v) % 51:
             raise ValueError("keypoints must be 17 x (x, y, conf) per frame")
         return v
+
+
+class AttemptIn(Camel):
+    bowler_id: str | None = None
+    created_at: int
+    code: str = Field(max_length=40)
+    stage: str | None = Field(default="", max_length=80)
+    message: str | None = Field(default="", max_length=2000)
+    detail: str | None = Field(default="", max_length=4000)
+    pass2_model: str | None = Field(default="", max_length=120)
+    policy_version: int | None = None
+    app_version: str | None = Field(default="", max_length=40)
+
+
+class AttemptOut(AttemptIn):
+    id: str
+    coach_id: str
 
 
 class DeliverySummary(Camel):
@@ -180,6 +222,12 @@ class DeliverySummary(Camel):
     bin: str | None
     reviewed_at: int | None
     reviewed_by: str | None
+    fps: float | None = None
+    fps_assumed: bool | None = None
+    capture_fps: float | None = None
+    policy_version: int | None = None
+    app_version: str = ""
+    measurement: dict | None = None
 
 
 class DeliveryOut(DeliverySummary):
@@ -190,11 +238,13 @@ class ReviewIn(Camel):
     ah: int
     br: int
     bin: Literal["clean", "degraded", "reject"]
+    measurement: MeasurementIn | None = None  # 1.13: measured at the confirmed frames
 
 
 class CorrectionIn(Camel):
     corrected_ah: int | None = None
     corrected_br: int | None = None
+    measurement: MeasurementIn | None = None  # 1.13: measured again at the corrected frames
 
 
 # ---- settings and admin
@@ -203,6 +253,15 @@ class ScreeningSettings(Camel):
     min_score: float = Field(default=0.5, ge=0.05, le=0.99)
     max_spread: int = Field(default=4, ge=0, le=20)  # set from the 26 held-out clips (revamp v1.12)
     pass2_model: str = Field(default="yolo26x-pose_int8w.tflite", max_length=120)
+    # 1.13: the whole versioned policy (FR-M5-07, FR-M13-01). The server sets the version on each save.
+    version: int = Field(default=0, ge=0)
+    reject_score: float = Field(default=0.2, ge=0.05, le=0.9)
+    min_arm_conf: float = Field(default=0.4, ge=0.1, le=0.95)
+    min_fps: int = Field(default=100, ge=30, le=480)
+    min_span: int = Field(default=12, ge=1, le=40)
+    max_jump: float = Field(default=30, ge=5, le=90)
+    band_frames: int = Field(default=1, ge=0, le=5)
+    visual_only: bool = False
 
 
 class CountItem(Camel):
@@ -220,6 +279,9 @@ class OverviewOut(Camel):
     coaches_pending: int
     check_reasons: list[CountItem]
     bins: list[CountItem]
+    verdicts: list[CountItem] = []
+    attempts: int = 0
+    attempt_reasons: list[CountItem] = []
 
 
 class AuditOut(Camel):

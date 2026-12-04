@@ -12,8 +12,9 @@ from sqlalchemy.orm import Session, joinedload
 from .. import audit, media
 from ..config import get_settings
 from ..deps import DB, AdminUser, CurrentUser
-from ..models import Bowler, Delivery, NetSession, User
-from ..schemas import CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, ReviewIn, ScreeningSettings
+from ..models import Bowler, Delivery, Measurement, NetSession, User
+from ..schemas import (CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, MeasurementIn, ReviewIn,
+                       ScreeningSettings)
 from ..settings_store import screening
 
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
@@ -42,6 +43,8 @@ def summary(d: Delivery, full: bool = False, policy: ScreeningSettings | None = 
         min_score=d.min_score, max_spread=d.max_spread, pass2_model=d.pass2_model, pass2_accelerator=d.accelerator,
         pass1_ms=d.pass1_ms, pass2_ms=d.pass2_ms, frames_uploaded=d.frames_uploaded, needs_check=judge(d, policy),
         bin=d.bin, reviewed_at=_ms(d.reviewed_at), reviewed_by=d.reviewer.name if d.reviewer else None,
+        fps=d.fps, fps_assumed=d.fps_assumed, capture_fps=d.capture_fps, policy_version=d.policy_version,
+        app_version=d.app_version or "", measurement=d.measurement.data if d.measurement else None,
     )
     if full:
         return DeliveryOut(keypoints=d.keypoints, **data)
@@ -88,7 +91,8 @@ def list_deliveries(
     limit: int = Query(default=200, ge=1, le=1000),
     before: int | None = Query(default=None, description="Only deliveries recorded before this time (ms), for paging"),
 ):
-    q = select(Delivery).options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer))
+    q = select(Delivery).options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer),
+                                 joinedload(Delivery.measurement))
     if user.role != "admin":
         q = q.where(Delivery.coach_id == user.id)
     elif coach_id:
@@ -146,6 +150,9 @@ def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: Clien
         max_spread=body.max_spread if body.max_spread is not None else cur.max_spread,
         pass2_model=body.pass2_model, accelerator=body.pass2_accelerator, pass1_ms=body.pass1_ms,
         pass2_ms=body.pass2_ms, app_version=body.app_version, keypoints=body.keypoints,
+        capture_fps=body.capture_fps, play_fps=body.play_fps, fps=body.fps, fps_assumed=body.fps_assumed,
+        duration_ms=body.duration_ms, arm_visibility=body.arm_visibility, policy_version=body.policy_version,
+        models=body.models,
     )
     d = _get(db, delivery_id, user, write=True)
     if d is None:
@@ -155,8 +162,22 @@ def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: Clien
     else:
         for k, v in values.items():
             setattr(d, k, v)
+    if body.measurement is not None:
+        _put_measurement(db, d, body.measurement)
     db.commit()
     return summary(_need(_get(db, delivery_id, user, write=False)), policy=screening(db))
+
+
+def _put_measurement(db: Session, d: Delivery, m: MeasurementIn) -> None:
+    data = m.model_dump()
+    cols = dict(method=m.method, algorithm=m.algorithm, ah=m.ah, br=m.br, value=m.value, band_lo=m.bandLo,
+                band_hi=m.bandHi, verdict=m.verdict, pose_model=m.poseModel, data=data)
+    row = db.get(Measurement, d.id)
+    if row is None:
+        db.add(Measurement(delivery_id=d.id, **cols))
+    else:
+        for k, v in cols.items():
+            setattr(row, k, v)
 
 
 @router.put("/{delivery_id}/frames", response_model=DeliverySummary)
@@ -197,6 +218,8 @@ def correct(body: CorrectionIn, db: DB, user: CurrentUser, delivery_id: ClientId
         if v is not None and not d.window_start <= v <= d.window_end:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Frame is outside the delivery window.")
     d.corrected_ah, d.corrected_br = body.corrected_ah, body.corrected_br
+    if body.measurement is not None:
+        _put_measurement(db, d, body.measurement)
     db.commit()
     return summary(d, policy=screening(db))
 
@@ -210,6 +233,8 @@ def review(body: ReviewIn, db: DB, admin: AdminUser, delivery_id: ClientId):
     d.label_ah, d.label_br, d.bin = body.ah, body.br, body.bin
     d.reviewed_at = datetime.now(UTC)
     d.reviewed_by = admin.id
+    if body.measurement is not None and (body.measurement.ah, body.measurement.br) == (body.ah, body.br):
+        _put_measurement(db, d, body.measurement)
     audit.record(db, admin, "delivery.review", "delivery", d.id, ah=body.ah, br=body.br, bin=body.bin)
     db.commit()
     db.refresh(d)

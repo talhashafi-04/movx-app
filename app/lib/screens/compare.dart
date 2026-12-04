@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../elbow.dart';
+import '../elbow_curve.dart';
 import '../pipeline.dart';
+import '../store.dart';
 import '../role_widgets.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -42,6 +45,13 @@ class CompareScreen extends StatelessWidget {
         );
 
     String ms(Analysis a) => '${a.ahToBrMs} ms';
+    String ext(Analysis a) => a.measurement?.label ?? 'Not measured';
+    // Extension from two pose models isn't comparable, so only like with like is plotted (FR-M4-06).
+    final sameModel = first.poseModel == second.poseModel;
+    final hidden = Store.instance.settings.visualOnly && Store.instance.account?.role != Role.admin;
+    final maxJump = Store.instance.settings.maxJump;
+    final xa = Elbow.measure(first, first.ah, first.br, maxJump: maxJump),
+        xb = Elbow.measure(second, second.ah, second.br, maxJump: maxJump);
     return Scaffold(
       appBar: AppBar(title: const Text('Compare deliveries')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
@@ -51,10 +61,32 @@ class CompareScreen extends StatelessWidget {
         const SizedBox(height: 24),
         stills('Ball release', 'BR', (a) => a.br, (a) => a.brConfident),
         const SizedBox(height: 24),
+        const SectionHeading('Elbow angle, AH to BR', eyebrow: 'Curves'),
+        const SizedBox(height: 8),
+        if (sameModel) ...[
+          CompareCurve(xa, xb),
+          const SizedBox(height: 4),
+          Row(children: [
+            for (final (c, d) in [(CompareCurve.olderColor, first.createdAt), (CompareCurve.newerColor, second.createdAt)]) ...[
+              Container(width: 14, height: 3, color: c),
+              const SizedBox(width: 6),
+              Text(shortDate(d), style: const TextStyle(fontSize: 12, color: C.ink700)),
+              const SizedBox(width: 16),
+            ],
+          ]),
+          const SizedBox(height: 4),
+          const Text('Time is stretched so both deliveries run from AH (0%) to BR (100%).',
+              style: TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
+        ] else
+          Text('These deliveries were measured with different pose models (${first.poseModel} and ${second.poseModel}), so their angles '
+              'aren\'t compared.', style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+        const SizedBox(height: 24),
         const SectionHeading('Side by side', eyebrow: 'Numbers'),
         const SizedBox(height: 8),
         _table([
           ('', shortDate(first.createdAt), shortDate(second.createdAt)),
+          if (!hidden && sameModel) ('Elbow extension', ext(first), ext(second)),
+          if (!hidden && sameModel) ('Verdict', first.measurement?.verdict.label ?? '–', second.measurement?.verdict.label ?? '–'),
           ('AH to BR', '${first.br - first.ah} frames', '${second.br - second.ah} frames'),
           ('Time', ms(first), ms(second)),
           ('AH confidence', '${(first.ahScore * 100).round()}%', '${(second.ahScore * 100).round()}%'),

@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../main.dart';
+import '../elbow.dart';
+import '../measurement.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -273,8 +277,13 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
         builder: (context, snap) {
           final items = snap.data ?? [];
           final check = items.where((a) => a.needsCheck).length;
-          final spans = items.map((a) => a.ahToBrMs.toDouble()).toList()..sort();
-          final median = spans.isEmpty ? null : spans[spans.length ~/ 2].round();
+          // Trends compare like with like: only deliveries measured with the latest pose model (FR-M4-06).
+          final model = items.isEmpty ? '' : items.first.poseModel;
+          final measured = items.where((a) => a.poseModel == model && (a.measurement?.measured ?? false)).toList();
+          final reach = measured.where((a) => a.measurement!.verdict == Verdict.lookCloser).length;
+          final ext = measured.map((a) => a.measurement!.value!).toList()..sort();
+          final median = ext.isEmpty ? null : ext[ext.length ~/ 2];
+          final hidden = Store.instance.settings.visualOnly;
           return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
             Row(children: [
               BowlerAvatar(b, size: 52),
@@ -296,8 +305,17 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
             StatRow([
               ('${items.length}', items.length == 1 ? 'delivery' : 'deliveries'),
               ('$check', 'to check'),
-              (median == null ? '–' : '$median', 'median AH→BR, ms'),
+              if (!hidden) (median == null ? '–' : '${median.toStringAsFixed(1)}°', 'median extension'),
             ]),
+            if (!hidden && measured.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              // ECB Reg 3.7 style: how often, not one number (features review).
+              Text('$reach of ${measured.length} measured deliver${measured.length == 1 ? 'y reaches' : 'ies reach'} the 15° screening line.',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: reach > 0 ? C.ochre : C.ink900)),
+              if (reach > 0)
+                const Text('If it keeps happening, refer the bowler for a lab test. movx screens, it does not rule.',
+                    style: TextStyle(fontSize: 12, color: C.ink700, height: 1.4)),
+            ],
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: b.consent
@@ -314,14 +332,16 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
                 padding: EdgeInsets.only(top: 6),
                 child: Text('Record consent (Edit) before recording this bowler.', style: TextStyle(fontSize: 12, color: C.ochre)),
               ),
-            if (items.length >= 2) ...[
+            if (!hidden && measured.length >= 2) ...[
               const SizedBox(height: 24),
-              const SectionHeading('AH to BR over time', eyebrow: 'Trend'),
+              const SectionHeading('Elbow extension over time', eyebrow: 'Trend'),
               const SizedBox(height: 10),
-              _SpanChart(items.reversed.toList()),
+              _ExtensionChart(measured.reversed.toList()),
               const SizedBox(height: 4),
-              const Text('Time from arm horizontal to release for each delivery, oldest on the left. Open a delivery for its elbow extension.',
-                  style: TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
+              Text(
+                  'Each delivery\'s 2D extension, oldest on the left; the line is 15°. Only deliveries measured with $model are shown, '
+                  'so the trend compares like with like.',
+                  style: const TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
             ],
             const SizedBox(height: 24),
             SectionHeading('Deliveries',
@@ -348,8 +368,7 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
                       onChanged: (_) => _toggle(a),
                       contentPadding: EdgeInsets.zero,
                       title: Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 14)),
-                      subtitle: Text('AH ${a.ah} · BR ${a.br} · ${a.br - a.ah} frames',
-                          style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
+                      subtitle: Text(a.measurement?.label ?? 'Not measured', style: const TextStyle(fontSize: 12)),
                     )
                   : AnalysisRow(a, dateFirst: true, onTap: () async {
                       await openAnalysis(context, a);
@@ -383,37 +402,50 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
 }
 
 /// Bars of AH→BR time per delivery. Deliveries that need checking are hatched and labelled, not only coloured.
-class _SpanChart extends StatelessWidget {
-  const _SpanChart(this.items);
+/// One bar per delivery, the 15° screening line drawn across (FR-M4-06).
+class _ExtensionChart extends StatelessWidget {
+  const _ExtensionChart(this.items);
   final List<Analysis> items;
   @override
   Widget build(BuildContext context) {
     final shown = items.length > 16 ? items.sublist(items.length - 16) : items;
-    final ms = shown.map((a) => a.ahToBrMs.toDouble()).toList();
-    final top = ms.reduce((a, b) => a > b ? a : b);
+    final v = shown.map((a) => a.measurement!.value!).toList();
+    final top = [...v, Elbow.reference * 1.3].reduce((a, b) => a > b ? a : b);
+    const h = 80.0;
     return SizedBox(
       height: 110,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (var i = 0; i < shown.length; i++)
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                Text('${ms[i].round()}', style: const TextStyle(fontSize: 9.5, color: C.ink500)),
-                const SizedBox(height: 2),
-                Container(
-                  height: 70 * ms[i] / top,
-                  constraints: const BoxConstraints(maxWidth: 28),
-                  decoration: BoxDecoration(
-                    color: shown[i].needsCheck ? C.paper50 : C.ink700,
-                    border: Border.all(color: shown[i].needsCheck ? C.ochre : C.ink700, width: 1.2),
+      child: Stack(children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 14 + h * Elbow.reference / top,
+          child: Row(children: [
+            Expanded(child: Container(height: 1, color: C.ochre)),
+            const Text(' 15°', style: TextStyle(fontSize: 9.5, color: C.ochre)),
+          ]),
+        ),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < shown.length; i++)
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Text(v[i].toStringAsFixed(0), style: const TextStyle(fontSize: 9.5, color: C.ink500)),
+                  const SizedBox(height: 2),
+                  Container(
+                    height: math.max(1, h * v[i] / top),
+                    constraints: const BoxConstraints(maxWidth: 28),
+                    decoration: BoxDecoration(
+                      color: shown[i].needsCheck ? C.paper50 : C.ink700,
+                      border: Border.all(color: shown[i].needsCheck ? C.ochre : C.ink700, width: 1.2),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(shown[i].needsCheck ? '!' : '·', style: TextStyle(fontSize: 10, color: shown[i].needsCheck ? C.ochre : C.ink300)),
-              ]),
+                  const SizedBox(height: 4),
+                  Text(shown[i].needsCheck ? '!' : '·', style: TextStyle(fontSize: 10, color: shown[i].needsCheck ? C.ochre : C.ink300)),
+                ]),
+              ),
             ),
-          ),
+        ]),
       ]),
     );
   }

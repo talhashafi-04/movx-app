@@ -8,7 +8,7 @@ from sqlalchemy.orm import joinedload
 
 from .. import audit
 from ..deps import DB, AdminUser, CurrentUser
-from ..models import AuditEvent, Bowler, Delivery, User
+from ..models import Attempt, AuditEvent, Bowler, Delivery, Measurement, User
 from ..schemas import AuditOut, CountItem, OverviewOut, ScreeningSettings
 from ..settings_store import save_screening, screening
 from .deliveries import flagged
@@ -24,10 +24,10 @@ def get_screening(db: DB, user: CurrentUser):
 
 @router.put("/settings/screening", response_model=ScreeningSettings)
 def put_screening(body: ScreeningSettings, db: DB, admin: AdminUser):
-    save_screening(db, body, admin)
-    audit.record(db, admin, "settings.screening", "settings", "screening", **body.model_dump())
+    saved = save_screening(db, body, admin)
+    audit.record(db, admin, "settings.screening", "settings", "screening", **saved.model_dump())
     db.commit()
-    return body
+    return saved
 
 
 @router.get("/admin/overview", response_model=OverviewOut)
@@ -53,6 +53,12 @@ def overview(db: DB, admin: AdminUser):
         ],
         bins=[CountItem(label=b.capitalize(), count=count(Delivery.bin == b)) for b in ("clean", "degraded", "reject")]
         + [CountItem(label="Not reviewed", count=count(Delivery.bin.is_(None)))],
+        verdicts=[CountItem(label=label, count=db.scalar(select(func.count()).select_from(Measurement).where(Measurement.verdict == v)) or 0)
+                  for v, label in (("clear", "Clear"), ("lookCloser", "Look closer"), ("cantTell", "Can't tell"))]
+        + [CountItem(label="Not measured yet", count=count(~Delivery.measurement.has()))],
+        attempts=db.scalar(select(func.count()).select_from(Attempt)) or 0,
+        attempt_reasons=[CountItem(label=c, count=n) for c, n in db.execute(
+            select(Attempt.code, func.count()).group_by(Attempt.code).order_by(func.count().desc()))],
     )
 
 
@@ -61,13 +67,18 @@ def labels_csv(db: DB, admin: AdminUser):
     """Confirmed labels, one row per reviewed delivery (same frame columns as data/labels.csv, plus the bin)."""
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["delivery_id", "coach", "bowler", "recorded_at", "ah_frame", "br_frame", "detected_ah", "detected_br", "bin", "reviewed_by"])
+    w.writerow(["delivery_id", "coach", "bowler", "recorded_at", "ah_frame", "br_frame", "detected_ah", "detected_br", "bin", "reviewed_by",
+                "extension_2d", "verdict", "pose_model"])
     q = (select(Delivery).where(Delivery.reviewed_at.is_not(None))
-         .options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer))
+         .options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer),
+                  joinedload(Delivery.measurement))
          .order_by(Delivery.recorded_at))
     for d in db.scalars(q).unique():
+        # The extension only when it was measured at the confirmed frames.
+        m = d.measurement if d.measurement and (d.measurement.ah, d.measurement.br) == (d.label_ah, d.label_br) else None
         w.writerow([d.id, d.coach.name, d.bowler.alias, d.recorded_at.isoformat(), d.label_ah, d.label_br, d.ah, d.br,
-                    d.bin, d.reviewer.name if d.reviewer else ""])
+                    d.bin, d.reviewer.name if d.reviewer else "",
+                    "" if m is None or m.value is None else f"{m.value:.1f}", m.verdict if m else "", d.pass2_model])
     return Response(out.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="movx-labels.csv"'})
 

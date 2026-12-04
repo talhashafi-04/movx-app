@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../demo.dart';
 import '../pipeline.dart';
+import '../reasons.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -226,15 +227,13 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
     final st = Store.instance.settings;
     // Everything the result belongs to is written with it, in one save on the phone (A3).
     p.analyze(widget.uri, pass2Model: widget.pass2Model, meta: widget.demo
-        ? {'coachId': Demo.coachId, 'source': 'Demo clip', 'demo': Demo.tag(), 'minScore': st.minScore, 'maxSpread': st.maxSpread}
-        : {
-            'coachId': Store.instance.account?.id,
-            'bowlerId': widget.bowlerId,
-            'sessionId': widget.sessionId,
-            'minScore': st.minScore,
-            'maxSpread': st.maxSpread,
-          });
+        ? {'coachId': Demo.coachId, 'source': 'Demo clip', 'demo': Demo.tag(), ..._policy(st)}
+        : {'coachId': Store.instance.account?.id, 'bowlerId': widget.bowlerId, 'sessionId': widget.sessionId, ..._policy(st)});
   }
+
+  /// The thresholds the result is judged with (FR-M5-03) and the policy version (FR-M13-01).
+  static Map<String, Object?> _policy(ScreeningSettings st) =>
+      {'minScore': st.minScore, 'maxSpread': st.maxSpread, 'policyVersion': st.version, 'policy': st.gates};
 
   @override
   void dispose() {
@@ -323,6 +322,18 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         Text(p.message ?? 'Something went wrong.', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: C.ink900)),
         const SizedBox(height: 8),
         if (p.fix != null) Text(p.fix!, style: const TextStyle(color: C.ink700, height: 1.5)),
+        if (p.state == RunState.rejected) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: C.paper100, borderRadius: BorderRadius.circular(8)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.videocam_outlined, size: 20, color: C.ink700),
+              const SizedBox(width: 10),
+              Expanded(child: Text('Next time: ${Reason.of(p.code).tip}', style: const TextStyle(color: C.ink700, height: 1.45))),
+            ]),
+          ),
+        ],
         if (p.detail != null)
           Theme(
             data: Theme.of(context).copyWith(dividerColor: Colors.transparent),

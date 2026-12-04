@@ -29,6 +29,14 @@ abstract class LocalDb {
   Future<List<Map<String, dynamic>>> deliveries();
   Future<void> putDelivery(Map<String, dynamic> json);
   Future<void> deleteDelivery(String id);
+
+  /// Each delivery's stored elbow measurement (measurement.dart), by delivery id.
+  Future<Map<String, Map<String, dynamic>>> measurements();
+  Future<void> putMeasurement(Map<String, dynamic> m);
+
+  /// Rejected and failed runs (FR-M5-04): reason code, stage, diagnostics, no frames. Newest first.
+  Future<List<Map<String, dynamic>>> attempts();
+  Future<void> addAttempt(Map<String, dynamic> a);
 }
 
 /// A delivery's list entry: everything but the per-frame keypoints.

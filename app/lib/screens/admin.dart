@@ -6,6 +6,7 @@ import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
+import '../widgets.dart';
 import 'result.dart';
 import 'sessions.dart';
 import 'signin.dart';
@@ -432,7 +433,7 @@ class _ReviewQueueScreenState extends State<ReviewQueueScreen> {
                     style: TextStyle(fontSize: 12, color: why.isNotEmpty && !a.reviewed ? C.ochre : C.ink500)),
               ]),
             ),
-            Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5, color: C.ink900)),
+            ExtensionTag(a),
             const SizedBox(width: 6),
             const Icon(Icons.chevron_right, color: C.ink300),
           ]),
@@ -814,9 +815,9 @@ class ScreeningSettingsScreen extends StatefulWidget {
 
 class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
   ScreeningSettings get st => Store.instance.settings;
-  late double minScore = st.minScore;
-  late int maxSpread = st.maxSpread;
-  late String model = st.pass2Model;
+
+  /// The policy being edited; saved as the next version.
+  late ScreeningSettings d = st.copy();
   bool busy = false;
   late Future<List<Analysis>> all = _load();
 
@@ -829,9 +830,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
       if (mounted && !dirty) {
         setState(() {
           st.read(j);
-          minScore = st.minScore;
-          maxSpread = st.maxSpread;
-          model = st.pass2Model;
+          d = st.copy();
         });
       }
     } on ApiException {
@@ -840,17 +839,22 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     return store.teamDeliveries();
   }
 
-  bool get dirty => minScore != st.minScore || maxSpread != st.maxSpread || model != st.pass2Model;
+  bool get dirty {
+    final a = {...d.toJson()}..remove('version'), b = {...st.toJson()}..remove('version');
+    return a.toString() != b.toString();
+  }
 
-  bool _flag(Analysis a) => a.ahScore < minScore || a.brScore < minScore || a.ahSpread > maxSpread || a.brSpread > maxSpread;
+  bool _flag(Analysis a) =>
+      !a.reviewed && (a.ahScore < d.minScore || a.brScore < d.minScore || a.ahSpread > d.maxSpread || a.brSpread > d.maxSpread);
 
   Future<void> _save() async {
     setState(() => busy = true);
     try {
-      await Store.instance.saveScreening(minScore: minScore, maxSpread: maxSpread, pass2Model: model);
+      await Store.instance.saveScreening(d);
+      d = st.copy();
       if (mounted) {
         _toast(context,
-            Store.instance.onPhone ? 'Saved. New results use these values.' : 'Saved. Phones use these values for new results from their next sync.');
+            'Saved as policy ${st.version}. ${Store.instance.onPhone ? 'New results use it.' : 'Phones use it from their next sync.'}');
       }
     } on ApiException catch (e) {
       if (mounted) _toast(context, e.message);
@@ -859,6 +863,16 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     }
   }
 
+  Widget _stepper(String text, num value, num step, num lo, num hi, void Function(num) set, {String? unit}) => Row(children: [
+        Expanded(child: Text(text, style: const TextStyle(fontSize: 13, color: C.ink700, height: 1.35))),
+        IconButton(
+            tooltip: 'Less', onPressed: value > lo ? () => setState(() => set(value - step)) : null, icon: const Icon(Icons.remove_circle_outline)),
+        Text('${value is double ? value.toStringAsFixed(value < 1 ? 2 : 0) : value}${unit ?? ''}',
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 15)),
+        IconButton(
+            tooltip: 'More', onPressed: value < hi ? () => setState(() => set(value + step)) : null, icon: const Icon(Icons.add_circle_outline)),
+      ]);
+
   @override
   Widget build(BuildContext context) {
     return ListView(padding: const EdgeInsets.fromLTRB(20, 20, 20, 24), children: [
@@ -866,40 +880,28 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
       const SizedBox(height: 4),
       Text(
           '${Store.instance.onPhone ? 'These apply to new results on this phone.' : 'These apply to every coach\'s phone.'} '
-          'Each result keeps the values it was judged with, so older results keep their meaning.',
+          'This is policy ${st.version}; each result records the policy it was analysed with. Unreviewed results are judged '
+          'with the current policy.',
           style: const TextStyle(color: C.ink500, height: 1.4)),
       const SizedBox(height: 20),
-      const SectionHeading('Event confidence', eyebrow: 'Threshold'),
+      const SectionHeading('Event confidence', eyebrow: 'Check'),
       const SizedBox(height: 4),
-      Text('AH or BR below ${(minScore * 100).round()}% shows Check.', style: const TextStyle(fontSize: 13, color: C.ink700)),
+      Text('AH or BR below ${(d.minScore * 100).round()}% shows Check.', style: const TextStyle(fontSize: 13, color: C.ink700)),
       Slider(
-        value: minScore.clamp(0.3, 0.9),
+        value: d.minScore.clamp(0.3, 0.9),
         min: 0.3,
         max: 0.9,
         divisions: 12,
-        label: '${(minScore * 100).round()}%',
+        label: '${(d.minScore * 100).round()}%',
         activeColor: C.ink900,
         inactiveColor: C.paper300,
-        onChanged: (v) => setState(() => minScore = double.parse(v.toStringAsFixed(2))),
+        onChanged: (v) => setState(() => d.minScore = double.parse(v.toStringAsFixed(2))),
       ),
       const SizedBox(height: 12),
-      const SectionHeading('Model agreement', eyebrow: 'Threshold'),
+      const SectionHeading('Model agreement', eyebrow: 'Check'),
       const SizedBox(height: 4),
-      Row(children: [
-        Expanded(
-          child: Text('The five event models may disagree by up to ${_plural(maxSpread, 'frame')}.',
-              style: const TextStyle(fontSize: 13, color: C.ink700)),
-        ),
-        IconButton(
-            tooltip: 'One frame less',
-            onPressed: maxSpread > 0 ? () => setState(() => maxSpread--) : null,
-            icon: const Icon(Icons.remove_circle_outline)),
-        Text('$maxSpread', style: const TextStyle(fontFamily: 'monospace', fontSize: 16)),
-        IconButton(
-            tooltip: 'One frame more',
-            onPressed: maxSpread < 10 ? () => setState(() => maxSpread++) : null,
-            icon: const Icon(Icons.add_circle_outline)),
-      ]),
+      _stepper('The five event models may disagree by up to ${_plural(d.maxSpread, 'frame')}.', d.maxSpread, 1, 0, 10,
+          (v) => d.maxSpread = v.toInt()),
       const SizedBox(height: 12),
       FutureBuilder<List<Analysis>>(
         future: all,
@@ -914,7 +916,8 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
               const Icon(Icons.insights_outlined, size: 20, color: C.ink700),
               const SizedBox(width: 10),
               Expanded(
-                child: Text('With these values, $n of ${items.length} ${Store.instance.onPhone ? 'saved' : 'uploaded'} deliveries would show Check.',
+                child: Text(
+                    'With these values, $n of ${items.length} ${Store.instance.onPhone ? 'saved' : 'uploaded'} deliveries would show Check.',
                     style: const TextStyle(fontSize: 13, color: C.ink900)),
               ),
             ]),
@@ -922,28 +925,44 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
         },
       ),
       const SizedBox(height: 24),
+      const SectionHeading('Reject a clip when', eyebrow: 'Quality gates'),
+      const SizedBox(height: 4),
+      _stepper('The bowling arm\'s keypoint confidence is below', d.minArmConf, 0.05, 0.2, 0.8,
+          (v) => d.minArmConf = double.parse(v.toStringAsFixed(2))),
+      _stepper('The slow-motion tag is below', d.minFps, 20, 60, 240, (v) => d.minFps = v.toInt(), unit: ' fps'),
+      _stepper('Arm horizontal to release is shorter than', d.minSpan, 1, 6, 18, (v) => d.minSpan = v.toInt(), unit: ' fr'),
+      const SizedBox(height: 16),
+      const SectionHeading('Measurement', eyebrow: 'Extension'),
+      const SizedBox(height: 4),
+      _stepper('Not measurable when the angle jumps between frames by more than', d.maxJump, 5, 15, 60,
+          (v) => d.maxJump = v.toDouble(), unit: '°'),
+      _stepper('Error band: re-measure with AH and BR moved by up to', d.bandFrames, 1, 0, 3, (v) => d.bandFrames = v.toInt(),
+          unit: ' fr'),
+      SwitchListTile(
+        value: d.visualOnly,
+        onChanged: (v) => setState(() => d.visualOnly = v),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Visual only', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: C.ink900)),
+        subtitle: const Text('Coaches see the frames and the angle curve but no extension number or verdict.',
+            style: TextStyle(fontSize: 12.5, color: C.ink500)),
+      ),
+      const SizedBox(height: 16),
       const SectionHeading('Pose model for the delivery', eyebrow: 'Default'),
       const SizedBox(height: 4),
       RadioGroup<String>(
-        groupValue: model,
-        onChanged: (v) => setState(() => model = v!),
+        groupValue: d.pass2Model,
+        onChanged: (v) => setState(() => d.pass2Model = v!),
         child: Column(children: [
           for (final e in Pipeline.pass2Models.entries)
             RadioListTile<String>(value: e.key, title: Text(e.value, style: const TextStyle(fontSize: 14)), contentPadding: EdgeInsets.zero, dense: true),
         ]),
       ),
-      const Text('Coaches start with this model and can still switch on the Analyze tab.', style: TextStyle(fontSize: 12, color: C.ink500)),
+      const Text('Each result records its pose model, and trends compare deliveries measured with the same one.',
+          style: TextStyle(fontSize: 12, color: C.ink500)),
       const SizedBox(height: 24),
-      FilledButton(onPressed: dirty && !busy ? _save : null, child: const Text('Save settings')),
+      FilledButton(onPressed: dirty && !busy ? _save : null, child: const Text('Save as a new policy')),
       const SizedBox(height: 8),
-      TextButton(
-        onPressed: () => setState(() {
-          minScore = 0.5;
-          maxSpread = 2;
-          model = Pipeline.pass2Models.keys.first;
-        }),
-        child: const Text('Back to defaults'),
-      ),
+      TextButton(onPressed: () => setState(() => d = ScreeningSettings()), child: const Text('Back to defaults')),
     ]);
   }
 }

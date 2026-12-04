@@ -48,5 +48,24 @@ class BrowserDb extends LocalDb {
   Future<void> putDelivery(Map<String, dynamic> json) async {}
 
   @override
-  Future<void> deleteDelivery(String id) async {}
+  Future<void> deleteDelivery(String id) async {
+    final all = await measurements();
+    if (all.remove(id) != null) await backend.writeStore('measurements', all);
+  }
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> measurements() async =>
+      ((await backend.readStore('measurements')) ?? {}).map((k, v) => MapEntry(k, (v as Map).cast<String, dynamic>()));
+
+  @override
+  Future<void> putMeasurement(Map<String, dynamic> m) async =>
+      backend.writeStore('measurements', {...await measurements(), m['deliveryId'] as String: m});
+
+  @override
+  Future<List<Map<String, dynamic>>> attempts() async =>
+      (((await backend.readStore('attempts'))?['items'] as List?) ?? []).cast<Map<String, dynamic>>();
+
+  @override
+  Future<void> addAttempt(Map<String, dynamic> a) async =>
+      backend.writeStore('attempts', {'items': [a, ...await attempts()].take(500).toList()});
 }

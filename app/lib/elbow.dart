@@ -42,10 +42,11 @@ class Elbow {
   static List<double?> series(Analysis a) =>
       [for (var f = a.windowStart; f <= a.windowEnd; f++) angle(a.keypoints(f))];
 
-  static Extension measure(Analysis a, int ah, int br) => extension(series(a), a.windowStart, ah, br);
+  static Extension measure(Analysis a, int ah, int br, {double maxJump = maxJump}) =>
+      extension(series(a), a.windowStart, ah, br, maxJump: maxJump);
 
   /// [theta] starts at absolute frame [start]; [ah] and [br] are absolute 1-based frames.
-  static Extension extension(List<double?> theta, int start, int ah, int br) {
+  static Extension extension(List<double?> theta, int start, int ah, int br, {double maxJump = maxJump}) {
     final i0 = ah - start, i1 = br - start;
     if (i0 < 0 || i1 >= theta.length || i0 > i1) {
       return Extension._(theta, start, ah, br, problem: 'AH and BR must be inside the measured frames, AH first.');

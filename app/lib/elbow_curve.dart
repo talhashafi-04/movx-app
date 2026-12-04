@@ -9,21 +9,25 @@ import 'theme.dart';
 /// and a dashed line 15 deg above the most bent angle: release above that line means an
 /// extension over the reference.
 class ElbowCurve extends StatelessWidget {
-  const ElbowCurve(this.e, {super.key, this.height = 190});
+  const ElbowCurve(this.e, {super.key, this.height = 190, this.showReference = true});
   final Extension e;
   final double height;
+
+  /// Off in visual-only mode, where coaches see the curve but no 15° line (FR-M5-08).
+  final bool showReference;
 
   @override
   Widget build(BuildContext context) => SizedBox(
         height: height,
         width: double.infinity,
-        child: CustomPaint(painter: _CurvePainter(e)),
+        child: CustomPaint(painter: _CurvePainter(e, showReference)),
       );
 }
 
 class _CurvePainter extends CustomPainter {
-  _CurvePainter(this.e);
+  _CurvePainter(this.e, this.showReference);
   final Extension e;
+  final bool showReference;
 
   static const _left = 34.0, _right = 8.0, _top = 10.0, _bottom = 22.0;
 
@@ -40,7 +44,7 @@ class _CurvePainter extends CustomPainter {
     }
     if (pts.isEmpty) return;
     var lo = pts.values.reduce(math.min), hi = pts.values.reduce(math.max);
-    if (e.thetaMin != null) hi = math.max(hi, e.thetaMin! + Elbow.reference);
+    if (showReference && e.thetaMin != null) hi = math.max(hi, e.thetaMin! + Elbow.reference);
     lo = (lo / 10).floorToDouble() * 10 - 5;
     hi = math.min(185, (hi / 10).ceilToDouble() * 10 + 5);
     final w = size.width - _left - _right, h = size.height - _top - _bottom;
@@ -74,7 +78,7 @@ class _CurvePainter extends CustomPainter {
       label(s, Offset(x(f) - 7, _top + h + 6), color: C.ink900);
     }
     // the reference line: most bent angle + 15
-    if (e.thetaMin != null) {
+    if (showReference && e.thetaMin != null) {
       final ry = y(e.thetaMin! + Elbow.reference);
       final dash = Paint()
         ..color = C.ochre
@@ -117,5 +121,82 @@ class _CurvePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_CurvePainter old) => old.e != e;
+  bool shouldRepaint(_CurvePainter old) => old.e != e || old.showReference != showReference;
+}
+
+/// Two deliveries' elbow angle on one plot, time rescaled so 0% is AH and 100% is BR (features review), so
+/// a slower or faster action still lines up phase by phase.
+class CompareCurve extends StatelessWidget {
+  const CompareCurve(this.older, this.newer, {super.key, this.height = 180});
+  final Extension older, newer;
+  final double height;
+
+  static const olderColor = C.ink300, newerColor = C.ink900;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height,
+        width: double.infinity,
+        child: CustomPaint(painter: _ComparePainter(older, newer)),
+      );
+}
+
+class _ComparePainter extends CustomPainter {
+  _ComparePainter(this.a, this.b);
+  final Extension a, b;
+  static const _left = 34.0, _right = 8.0, _top = 10.0, _bottom = 22.0;
+
+  List<Offset> _norm(Extension e) => [
+        for (var f = e.ah; f <= e.br; f++)
+          if (e.at(f) case final t?) Offset(e.br == e.ah ? 0 : (f - e.ah) / (e.br - e.ah), t),
+      ];
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pa = _norm(a), pb = _norm(b);
+    final all = [...pa, ...pb];
+    if (all.isEmpty) return;
+    var lo = all.map((p) => p.dy).reduce(math.min), hi = all.map((p) => p.dy).reduce(math.max);
+    lo = (lo / 10).floor() * 10 - 5;
+    hi = (hi / 10).ceil() * 10 + 5;
+    final w = size.width - _left - _right, h = size.height - _top - _bottom;
+    double x(double t) => _left + w * t;
+    double y(double v) => _top + h * (1 - (v - lo) / (hi - lo));
+    void label(String s, Offset at, {Color color = C.ink500}) {
+      final tp = TextPainter(
+          text: TextSpan(text: s, style: TextStyle(fontSize: 10, color: color)), textDirection: TextDirection.ltr)
+        ..layout();
+      tp.paint(canvas, at);
+    }
+
+    final grid = Paint()
+      ..color = C.paper300
+      ..strokeWidth = 1;
+    for (final v in [lo, (lo + hi) / 2, hi]) {
+      canvas.drawLine(Offset(_left, y(v)), Offset(_left + w, y(v)), grid);
+      label('${v.round()}°', Offset(0, y(v) - 6));
+    }
+    for (final (t, s) in [(0.0, 'AH'), (0.5, '50%'), (1.0, 'BR')]) {
+      label(s, Offset(x(t) - (t == 1.0 ? 14 : t == 0 ? 0 : 9), _top + h + 6), color: C.ink900);
+    }
+    void line(List<Offset> pts, Color color, double width) {
+      if (pts.length < 2) return;
+      final path = Path()..moveTo(x(pts.first.dx), y(pts.first.dy));
+      for (final p in pts.skip(1)) {
+        path.lineTo(x(p.dx), y(p.dy));
+      }
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = width);
+    }
+
+    line(pa, CompareCurve.olderColor, 2);
+    line(pb, CompareCurve.newerColor, 2.2);
+  }
+
+  @override
+  bool shouldRepaint(_ComparePainter old) => old.a != a || old.b != b;
 }

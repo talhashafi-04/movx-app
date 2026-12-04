@@ -5,6 +5,7 @@ import '../api.dart';
 import '../demo.dart';
 import '../elbow.dart';
 import '../elbow_curve.dart';
+import '../measurement.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -266,15 +267,14 @@ class _ResultScreenState extends State<ResultScreen> {
         ]),
         const SizedBox(height: 4),
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
-        _extensionCard(Elbow.measure(a, ah, br)),
+        _extensionCard(Elbow.measure(a, ah, br, maxJump: Store.instance.settings.maxJump),
+            Measurement.of(a, ah: ah, br: br)),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: _event('Arm horizontal', 'AH', ah, a.ahConfident, (v) => setState(() => ah = v))),
           const SizedBox(width: 12),
           Expanded(child: _event('Ball release', 'BR', br, a.brConfident, (v) => setState(() => br = v))),
         ]),
-        const SizedBox(height: 12),
-        Text('Arm horizontal to release took ${((br - ah) / a.fps * 1000).round()} ms.', style: const TextStyle(color: C.ink700)),
         if (a.fpsDoubtful) ...[
           const SizedBox(height: 4),
           Text(
@@ -315,9 +315,11 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  /// The headline: elbow extension between AH and BR, with the angle curve (FR-M4-02).
-  Widget _extensionCard(Extension x) {
-    final over = x.overReference;
+  /// The headline: the stored 2D measurement with its error band and verdict words (FR-M4-02, FR-M5-06).
+  /// Neutral words and no tick: this is a screening estimate, not a legality pass (UX4).
+  Widget _extensionCard(Extension x, Measurement m) {
+    final visualOnly = Store.instance.settings.visualOnly && coach;
+    final tone = switch (m.verdict) { Verdict.clear => C.ink900, Verdict.lookCloser => C.ochre, Verdict.cantTell => C.ink700 };
     return Container(
       margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
@@ -325,21 +327,30 @@ class _ResultScreenState extends State<ResultScreen> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         const Eyebrow('Elbow extension'),
         const SizedBox(height: 4),
-        if (x.measured) ...[
+        if (visualOnly) ...[
+          const Text('Look at the frames and the angle curve below. Your academy shows no number or verdict on the phone.',
+              style: TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+        ] else if (m.measured) ...[
           Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${x.value!.toStringAsFixed(1)}°',
+            Text('${m.value!.toStringAsFixed(1)}°',
                 style: const TextStyle(fontSize: 40, height: 1.0, fontWeight: FontWeight.w800, color: C.ink900)),
             const SizedBox(width: 10),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              // Neutral words and no tick: this is a 2D screening estimate, not a legality pass (UX4).
-              child: Text('${over ? 'Above' : 'Below'} the ${Elbow.reference.round()}° screening line',
-                  style: TextStyle(fontSize: 13, fontWeight: over ? FontWeight.w600 : FontWeight.w500, color: C.ink900)),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(m.verdict.label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tone)),
+              ),
             ),
           ]),
+          if (m.bandLo != null && m.bandHi != null && m.bandHi! - m.bandLo! >= 0.05)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Likely between ${m.bandLo!.toStringAsFixed(1)}° and ${m.bandHi!.toStringAsFixed(1)}° if AH or BR is a frame off.',
+                  style: const TextStyle(fontSize: 12.5, color: C.ink900, height: 1.4)),
+            ),
           const SizedBox(height: 6),
           Text(
-              'The elbow was most bent at frame ${x.tMin} (${x.thetaMin!.round()}°) and straightened to ${x.thetaBr!.round()}° '
+              '${m.verdict.meaning} The elbow was most bent at ${x.thetaMin!.round()}° and straightened to ${x.thetaBr!.round()}° '
               'at release. A 2D estimate from one side-on camera, for screening only: not an ICC ruling.',
               style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
           if (a.needsCheck && !a.corrected && !a.reviewed)
@@ -349,15 +360,18 @@ class _ResultScreenState extends State<ResultScreen> {
                   style: TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4)),
             ),
         ] else ...[
-          const Text('Not measurable', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.ochre)),
+          Text(Verdict.cantTell.label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.ochre)),
           const SizedBox(height: 4),
-          Text('${x.problem} Check AH and BR below, or record the delivery again.',
+          Text('${m.problem ?? x.problem} Check AH and BR below, or record the delivery again.',
               style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
         ],
         const SizedBox(height: 10),
-        ElbowCurve(x),
-        const Text('Elbow angle per frame (180° = straight). Shaded: AH to BR. Dashed: 15° above the most bent point.',
-            style: TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
+        ElbowCurve(x, showReference: !visualOnly),
+        Text(
+            visualOnly
+                ? 'Elbow angle per frame (180° = straight). Shaded: AH to BR.'
+                : 'Elbow angle per frame (180° = straight). Shaded: AH to BR. Dashed: 15° above the most bent point.',
+            style: const TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
       ]),
     );
   }
@@ -454,16 +468,20 @@ class DetailsScreen extends StatelessWidget {
       appBar: AppBar(title: const Text('Technical details')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
         _row('AH / BR frame', '${a.ah} / ${a.br} (${a.br - a.ah} frames apart at ${a.fps.round()} fps)'),
+        _row('AH to release', '${((a.br - a.ah) / a.fps * 1000).round()} ms'),
         _row('Frame rate',
             '${a.fps.round()} fps${a.fpsAssumed ? ' (assumed: plays at ${(a.json['playFps'] as num?)?.round() ?? '?'} fps, no slow-motion tag)' : ''}'),
         if (a.corrected) _row('Detected', 'AH ${a.detectedAh}, BR ${a.detectedBr}'),
         _row('Clip', '${a.frameCount} frames'),
         _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
         Builder(builder: (_) {
-          final x = Elbow.measure(a, a.ah, a.br);
+          final m = a.measurement;
+          if (m == null) return _row('Elbow extension', 'not stored');
           return _row('Elbow extension',
-              x.measured ? '${x.value!.toStringAsFixed(1)}° (min ${x.thetaMin!.toStringAsFixed(1)}° at ${x.tMin}, BR ${x.thetaBr!.toStringAsFixed(1)}°, largest jump ${x.jump!.toStringAsFixed(1)}°)' : 'not measurable: ${x.problem}');
+              m.measured ? '${m.label}, ${m.verdict.label} (min ${m.thetaMin!.toStringAsFixed(1)}° at ${m.tMin}, BR ${m.thetaBr!.toStringAsFixed(1)}°, largest jump ${m.jump!.toStringAsFixed(1)}°)' : 'not measurable: ${m.problem}');
         }),
+        if (a.measurement != null)
+          _row('Measured with', '${a.measurement!.json['algorithm']}, policy v${a.measurement!.json['policyVersion'] ?? '-'}, app ${a.measurement!.json['appVersion'] ?? '-'}'),
         _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
         _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
         _row('Thresholds', 'confidence ${(a.minScore * 100).round()}%, model spread ${a.maxSpread} frames'),

@@ -154,4 +154,34 @@ void main() {
     expect((await again.doc('owner')), isNull);
     await again.close();
   });
+
+  test('TC-28: a version 1 database upgrades to version 2 and keeps its data', () async {
+    final path = p.join(await getDatabasesPath(), 'movx.db');
+    final v1 = await openDatabase(path, version: 1, onCreate: (db, _) async {
+      await db.execute('CREATE TABLE docs (name TEXT PRIMARY KEY, json TEXT NOT NULL)');
+      await db.execute('''CREATE TABLE deliveries (
+          id TEXT PRIMARY KEY, coach_id TEXT, bowler_id TEXT, session_id TEXT, created_at INTEGER NOT NULL,
+          bin TEXT, reviewed_at INTEGER, sync TEXT, summary TEXT NOT NULL)''');
+      await db.execute('CREATE TABLE bowlers (id TEXT PRIMARY KEY, alias TEXT NOT NULL, arm TEXT NOT NULL, style TEXT NOT NULL, '
+          'consent INTEGER NOT NULL, consent_at TEXT, under18 INTEGER NOT NULL, notes TEXT NOT NULL, coach_name TEXT NOT NULL)');
+      await db.execute('CREATE TABLE sessions (id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, '
+          'location TEXT NOT NULL, camera TEXT NOT NULL)');
+      await db.execute('CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL)');
+      await db.insert('docs', {'name': 'account', 'json': '{"name":"Kept"}'});
+    });
+    await v1.close();
+
+    final db = SqliteDb(FakeBackend({}, {}));
+    await db.open();
+    expect(await db.doc('account'), {'name': 'Kept'});
+    expect(await db.measurements(), isEmpty);
+    await db.putMeasurement({'deliveryId': 'd1', 'ah': 10, 'br': 20, 'algorithm': 'elbow-2d-2', 'value': 4.2});
+    await db.addAttempt({'id': 'a1', 'createdAt': 5, 'code': 'no_bowler', 'stage': 'Scanning'});
+    expect((await db.measurements())['d1']!['value'], 4.2);
+    expect((await db.attempts()).single['code'], 'no_bowler');
+    // Deleting the delivery takes its measurement with it.
+    await db.deleteDelivery('d1');
+    expect(await db.measurements(), isEmpty);
+    await db.close();
+  });
 }

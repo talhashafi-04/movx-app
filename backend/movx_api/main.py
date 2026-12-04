@@ -9,7 +9,7 @@ from sqlalchemy import text
 from . import __version__
 from .config import get_settings
 from .db import session
-from .routers import admin, auth, deliveries, squad, users
+from .routers import admin, attempts, auth, deliveries, squad, users
 
 log = logging.getLogger("movx_api")
 
@@ -41,7 +41,7 @@ def create_app() -> FastAPI:
         log.info("%s %s %s %.0fms", request.method, request.url.path, response.status_code, (time.perf_counter() - t) * 1000)
         return response
 
-    for r in (auth.router, users.router, squad.router, deliveries.router, admin.router):
+    for r in (auth.router, users.router, squad.router, deliveries.router, attempts.router, admin.router):
         app.include_router(r, prefix="/api/v1")
 
     @app.get("/healthz", include_in_schema=False)

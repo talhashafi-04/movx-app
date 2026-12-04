@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 import 'api.dart';
@@ -6,11 +8,13 @@ import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
 import 'ids.dart';
 import 'local_db.dart';
 import 'local_db_native.dart' if (dart.library.js_interop) 'local_db_web.dart';
+import 'measurement.dart';
+import 'result_json.dart';
 import 'store.dart';
 
 /// One saved analysis: result.json plus the delivery window's frames.
 class Analysis {
-  Analysis(this.json, {this.remote = false});
+  Analysis(Map<String, dynamic> json, {this.remote = false}) : json = ResultJson.read(json);
   final Map<String, dynamic> json;
 
   /// Lives on the server only (another phone's, or an admin looking at a coach's delivery).
@@ -74,6 +78,20 @@ class Analysis {
   bool get brConfident => brScore >= minScore && brSpread <= maxSpread;
   bool get needsCheck => !ahConfident || !brConfident;
 
+  /// The stored 2D elbow measurement at the current AH and BR (FR-M4-05). Rows from [Pipeline.list] and the
+  /// server carry it; a full result without one is measured here.
+  Measurement? get measurement {
+    final m = json['measurement'];
+    if (m is Map && Measurement(m.cast<String, dynamic>()).fits(this)) return Measurement(m.cast<String, dynamic>());
+    if (!hasKeypoints) return null;
+    final fresh = Measurement.of(this);
+    json['measurement'] = fresh.json;
+    return fresh;
+  }
+
+  /// The pose model that made the keypoints, and its file hash when known; trends only compare like with like.
+  String get poseModel => json['pass2Model'] as String? ?? '';
+
   late final List<double?> _kp = ((json['keypoints'] as List?) ?? const []).map((v) => (v as num?)?.toDouble()).toList();
 
   /// 17 x (x, y, conf) for an absolute 1-based frame, in original-frame pixels; null when nobody was found.
@@ -94,8 +112,9 @@ class Analysis {
     if (remote) return;
     final p = Pipeline.instance;
     final whole = hasKeypoints ? json : {...?await p.backend.load(id), ...json};
-    await p.backend.save(id, whole);
-    await p.db.putDelivery(whole);
+    // The measurement lives in its own table (MeasurementService), not in result.json.
+    await p.backend.save(id, {...whole}..remove('measurement'));
+    await p.db.putDelivery({...whole}..remove('measurement'));
   }
 
   Future<void> correct({int? ah, int? br}) async {
@@ -105,6 +124,7 @@ class Analysis {
       await Api.instance.correct(id, json['correctedAh'] as int?, json['correctedBr'] as int?);
     } else {
       await save();
+      await MeasurementService.instance.refresh(this);
       await Store.instance.correctionChanged(this);
     }
   }
@@ -157,6 +177,8 @@ class Pipeline extends ChangeNotifier {
   /// the thresholds it is judged with (FR-M5-03) and the app version.
   Future<void> analyze(String uri, {String pass2Model = 'yolo26x-pose_int8w.tflite', Map<String, Object?> meta = const {}}) async {
     _meta = {...meta, 'appVersion': appVersion};
+    _lastModel = pass2Model;
+    code = null;
     state = RunState.running;
     stage = 'Starting';
     fraction = 0;
@@ -178,17 +200,44 @@ class Pipeline extends ChangeNotifier {
         state = RunState.done;
       case 'rejected':
         state = RunState.rejected;
+        code = a['code'] as String? ?? 'unknown';
         message = a['reason'] as String;
         fix = a['fix'] as String;
         detail = a['detail'] as String?;
+        unawaited(_logAttempt(code!, message, detail));
       case 'failed':
         state = RunState.failed;
+        code = 'failed';
         message = a['message'] as String;
+        unawaited(_logAttempt('failed', message, null));
       case 'cancelled':
         state = RunState.cancelled;
     }
     notifyListeners();
   }
+
+  /// Reason code of the last rejection, from the catalogue in reasons.dart (FR-M5-05).
+  String? code;
+
+  /// Every rejected or failed run is kept, without frames, so coverage (accepted / all) can be measured (FR-M5-04).
+  Future<void> _logAttempt(String code, String? message, String? detail) async {
+    final id = runId ?? uuidV7();
+    await db.addAttempt({
+        'id': id,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'code': code,
+        'stage': stage,
+        'message': message,
+        'detail': detail,
+        for (final k in ['coachId', 'bowlerId', 'sessionId', 'policyVersion', 'appVersion']) k: _meta[k],
+        'pass2Model': _lastModel,
+      });
+    if (Store.instance.account?.role == Role.coach) await Store.instance.attemptLogged(id);
+  }
+
+  String? _lastModel;
+
+  Future<List<Map<String, dynamic>>> attempts() => db.attempts();
 
   /// The finished run's result. The phone wrote [meta] with it; the web dev server can't, so it is added here.
   Future<Analysis?> finished() async {
@@ -201,6 +250,7 @@ class Pipeline extends ChangeNotifier {
     } else {
       await db.putDelivery(a.json);
     }
+    await MeasurementService.instance.refresh(a);
     return a;
   }
 
@@ -216,5 +266,9 @@ class Pipeline extends ChangeNotifier {
   }
 
   /// Every delivery saved on this phone, newest first, from the database (without keypoints).
-  Future<List<Analysis>> list() async => (await db.deliveries()).map(Analysis.new).toList();
+  Future<List<Analysis>> list() async {
+    final rows = (await db.deliveries()).map(Analysis.new).toList();
+    await MeasurementService.instance.attach(rows);
+    return rows;
+  }
 }

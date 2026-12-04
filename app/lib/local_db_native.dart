@@ -8,12 +8,15 @@ import 'local_db.dart';
 
 LocalDb createLocalDb(Backend backend) => SqliteDb(backend);
 
-/// SQLite on the phone. Schema version 1:
+/// SQLite on the phone. Version 2 added measurements and attempts (revamp v1.13). Schema version 1:
 ///   docs(name, json)                       account, settings, prefs, owner
 ///   bowlers(id, alias, arm, style, consent, consent_at, under18, notes, coach_name)
 ///   sessions(id, started_at, ended_at, location, camera)
 ///   deliveries(id, coach_id, bowler_id, session_id, created_at, bin, reviewed_at, sync, summary)
 ///   outbox(seq, kind, id)                  changes waiting for the team server, in order
+/// Version 2:
+///   measurements(delivery_id, ah, br, algorithm, json)   2D extension, error band, verdict (A4)
+///   attempts(id, created_at, code, stage, json)          rejected and failed runs, no frames (A5)
 class SqliteDb extends LocalDb {
   SqliteDb(super.backend);
   late Database _db;
@@ -23,8 +26,14 @@ class SqliteDb extends LocalDb {
   Future<void> open() async {
     _db = await openDatabase(
       p.join(await getDatabasesPath(), 'movx.db'),
-      version: 1,
+      version: migrations.length + 1,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
+      onUpgrade: (db, from, to) async {
+        // Numbered steps, all in sqflite's upgrade transaction (NFR-M2): migrations[0] takes 1 to 2.
+        for (var v = from; v < to; v++) {
+          await migrations[v - 1](db);
+        }
+      },
       onCreate: (db, _) async {
         final b = db.batch()
           ..execute('CREATE TABLE docs (name TEXT PRIMARY KEY, json TEXT NOT NULL)')
@@ -41,10 +50,27 @@ class SqliteDb extends LocalDb {
           ..execute('CREATE INDEX deliveries_coach ON deliveries (coach_id, created_at)')
           ..execute('CREATE TABLE outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, id TEXT NOT NULL)');
         await b.commit(noResult: true);
+        for (final m in migrations) {
+          await m(db);
+        }
         await _importJsonStores(db);
       },
     );
   }
+
+  /// Schema steps after version 1, in order. Never edit one that has shipped; add the next.
+  static final List<Future<void> Function(DatabaseExecutor)> migrations = [
+    // 1 -> 2 (app 1.13): measurements and the attempt log. Old deliveries get their measurement computed on
+    // first load (MeasurementService).
+    (db) async {
+      await db.execute('''CREATE TABLE measurements (
+          delivery_id TEXT PRIMARY KEY, ah INTEGER NOT NULL, br INTEGER NOT NULL, algorithm TEXT NOT NULL,
+          json TEXT NOT NULL)''');
+      await db.execute('''CREATE TABLE attempts (
+          id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, code TEXT NOT NULL, stage TEXT, json TEXT NOT NULL)''');
+      await db.execute('CREATE INDEX attempts_created ON attempts (created_at)');
+    },
+  ];
 
   Future<void> close() => _db.close();
 
@@ -203,5 +229,32 @@ class SqliteDb extends LocalDb {
       conflictAlgorithm: ConflictAlgorithm.replace);
 
   @override
-  Future<void> deleteDelivery(String id) => _db.delete('deliveries', where: 'id = ?', whereArgs: [id]);
+  Future<void> deleteDelivery(String id) => _db.transaction((t) async {
+        await t.delete('deliveries', where: 'id = ?', whereArgs: [id]);
+        await t.delete('measurements', where: 'delivery_id = ?', whereArgs: [id]);
+      });
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> measurements() async => {
+        for (final r in await _db.query('measurements', columns: ['delivery_id', 'json']))
+          r['delivery_id'] as String: jsonDecode(r['json'] as String) as Map<String, dynamic>,
+      };
+
+  /// One row upserted, not a table rewrite (A15).
+  @override
+  Future<void> putMeasurement(Map<String, dynamic> m) => _db.insert(
+      'measurements',
+      {'delivery_id': m['deliveryId'], 'ah': m['ah'], 'br': m['br'], 'algorithm': m['algorithm'], 'json': jsonEncode(m)},
+      conflictAlgorithm: ConflictAlgorithm.replace);
+
+  @override
+  Future<List<Map<String, dynamic>>> attempts() async =>
+      (await _db.query('attempts', columns: ['json'], orderBy: 'created_at DESC', limit: 500))
+          .map((r) => jsonDecode(r['json'] as String) as Map<String, dynamic>)
+          .toList();
+
+  @override
+  Future<void> addAttempt(Map<String, dynamic> a) => _db.insert(
+      'attempts', {'id': a['id'], 'created_at': a['createdAt'], 'code': a['code'], 'stage': a['stage'], 'json': jsonEncode(a)},
+      conflictAlgorithm: ConflictAlgorithm.replace);
 }

@@ -114,6 +114,15 @@ class Delivery(Base):
     pass2_ms: Mapped[int] = mapped_column(Integer, default=0)
     app_version: Mapped[str] = mapped_column(String(40), default="")
     keypoints: Mapped[list] = mapped_column(JsonType)
+    # 1.13 (revision 0002): capture and provenance. Null on rows from older phones (240 fps was assumed).
+    capture_fps: Mapped[float | None] = mapped_column(Float)
+    play_fps: Mapped[float | None] = mapped_column(Float)
+    fps: Mapped[float | None] = mapped_column(Float)
+    fps_assumed: Mapped[bool | None] = mapped_column(Boolean)
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    arm_visibility: Mapped[float | None] = mapped_column(Float)
+    policy_version: Mapped[int | None] = mapped_column(Integer)
+    models: Mapped[dict | None] = mapped_column(JsonType)
     frames_uploaded: Mapped[int] = mapped_column(Integer, default=0)
     bin: Mapped[str | None] = mapped_column(String(16))  # clean | degraded | reject
     label_ah: Mapped[int | None] = mapped_column(Integer)
@@ -126,6 +135,7 @@ class Delivery(Base):
     bowler: Mapped[Bowler] = relationship()
     coach: Mapped[User] = relationship(foreign_keys=[coach_id])
     reviewer: Mapped[User | None] = relationship(foreign_keys=[reviewed_by])
+    measurement: Mapped["Measurement | None"] = relationship(cascade="all, delete-orphan", passive_deletes=True)
 
     __table_args__ = (Index("ix_deliveries_coach_recorded", "coach_id", "recorded_at"),)
 
@@ -145,6 +155,43 @@ class Delivery(Base):
             or self.ah_spread > self.max_spread
             or self.br_spread > self.max_spread
         )
+
+
+class Measurement(Base):
+    """The phone's 2D elbow measurement of a delivery at the frames it was measured at (FR-M4-05)."""
+
+    __tablename__ = "measurements"
+
+    delivery_id: Mapped[str] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), primary_key=True)
+    method: Mapped[str] = mapped_column(String(8))
+    algorithm: Mapped[str] = mapped_column(String(40))
+    ah: Mapped[int] = mapped_column(Integer)
+    br: Mapped[int] = mapped_column(Integer)
+    value: Mapped[float | None] = mapped_column(Float)
+    band_lo: Mapped[float | None] = mapped_column(Float)
+    band_hi: Mapped[float | None] = mapped_column(Float)
+    verdict: Mapped[str] = mapped_column(String(16))  # clear | lookCloser | cantTell
+    pose_model: Mapped[str] = mapped_column(String(120), default="")
+    data: Mapped[dict] = mapped_column(JsonType)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class Attempt(Base):
+    """A rejected or failed analysis on a phone, without frames (FR-M5-04), so coverage can be measured."""
+
+    __tablename__ = "attempts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    coach_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    bowler_id: Mapped[str | None] = mapped_column(ForeignKey("bowlers.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    code: Mapped[str] = mapped_column(String(40), index=True)
+    stage: Mapped[str] = mapped_column(String(80), default="")
+    message: Mapped[str] = mapped_column(Text, default="")
+    detail: Mapped[str] = mapped_column(Text, default="")
+    pass2_model: Mapped[str] = mapped_column(String(120), default="")
+    policy_version: Mapped[int | None] = mapped_column(Integer)
+    app_version: Mapped[str] = mapped_column(String(40), default="")
 
 
 class Setting(Base):

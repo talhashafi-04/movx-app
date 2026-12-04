@@ -45,11 +45,7 @@ class AnalysisRow extends StatelessWidget {
                 icon,
                 const SizedBox(width: 8),
               ],
-              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text('AH ${a.ah} · BR ${a.br}', style: const TextStyle(fontFamily: 'monospace', fontSize: 13, color: C.ink900)),
-                const SizedBox(height: 2),
-                Text('${a.ahToBrMs} ms AH to BR', style: const TextStyle(fontSize: 11, color: C.ink500)),
-              ]),
+              ExtensionTag(a),
               const SizedBox(width: 6),
               const Icon(Icons.chevron_right, color: C.ink300),
             ]),

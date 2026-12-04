@@ -8,6 +8,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'api.dart';
 import 'local_db.dart';
 import 'pipeline.dart';
+import 'team_data.dart';
 
 /// Coaches record and review their bowlers; admins look after the data, review queue and settings.
 enum Role { coach, admin }
@@ -122,22 +123,71 @@ class NetSession {
       );
 }
 
-/// Screening settings an admin sets on the server (FR-M5-03). Each new result records the values it was judged with.
+/// The versioned screening policy an admin sets (FR-M5-07, FR-M13-01): every quality threshold the app
+/// uses, in one place. Each result records the policy version it was analysed with.
 class ScreeningSettings {
+  /// Bumped on every save; 0 = the built-in defaults.
+  int version = 0;
+
+  /// "Check" when an event's confidence is below this ...
   double minScore = 0.5;
-  // 4 frames: on the 26 held-out clips (val + test) through the app pipeline, 92% of events within 1 frame of
-  // the label stay confident, and the gross failures (spread 39 to 87) are still flagged. 2 flagged 23 of 26.
+  // ... or the 5 event models disagree by more than this many frames. 4 frames: on the 26 held-out clips
+  // (val + test) through the app pipeline, 92% of events within 1 frame of the label stay confident and the
+  // gross failures (spread 39 to 87) are still flagged; 2 flagged 23 of 26.
   int maxSpread = 4;
   String pass2Model = 'yolo26x-pose_int8w.tflite';
 
-  Map<String, dynamic> toJson() => {'minScore': minScore, 'maxSpread': maxSpread, 'pass2Model': pass2Model};
+  /// Reject gates on the phone: no delivery below this event score, the bowling arm's mean keypoint
+  /// confidence, the slow-motion capture tag, and the shortest believable AH-to-BR span at 240 fps.
+  double rejectScore = 0.2;
+  double minArmConf = 0.4;
+  int minFps = 100;
+  int minSpan = 12;
+
+  /// The measurement: a jump bigger than this between neighbouring frames is a keypoint glitch, and the
+  /// error band re-measures with AH and BR moved by up to [bandFrames] frames.
+  double maxJump = 30;
+  int bandFrames = 1;
+
+  /// Visual-only mode (mid report 9.1 fallback): coaches see frames and the angle curve, no number.
+  bool visualOnly = false;
+
+  Map<String, dynamic> toJson() => {
+        'version': version,
+        'minScore': minScore,
+        'maxSpread': maxSpread,
+        'pass2Model': pass2Model,
+        'rejectScore': rejectScore,
+        'minArmConf': minArmConf,
+        'minFps': minFps,
+        'minSpan': minSpan,
+        'maxJump': maxJump,
+        'bandFrames': bandFrames,
+        'visualOnly': visualOnly,
+      };
+
+  /// What the pipeline needs for its reject gates.
+  Map<String, Object> get gates =>
+      {'version': version, 'rejectScore': rejectScore, 'minArmConf': minArmConf, 'minFps': minFps, 'minSpan': minSpan};
+
   void read(Map<String, dynamic>? j) {
     if (j == null) return;
-    minScore = (j['minScore'] as num? ?? minScore).toDouble();
-    maxSpread = j['maxSpread'] as int? ?? maxSpread;
+    num? n(String k) => j[k] as num?;
+    version = n('version')?.toInt() ?? version;
+    minScore = n('minScore')?.toDouble() ?? minScore;
+    maxSpread = n('maxSpread')?.toInt() ?? maxSpread;
     final m = j['pass2Model'] as String?;
     if (m != null && Pipeline.pass2Models.containsKey(m)) pass2Model = m;
+    rejectScore = n('rejectScore')?.toDouble() ?? rejectScore;
+    minArmConf = n('minArmConf')?.toDouble() ?? minArmConf;
+    minFps = n('minFps')?.toInt() ?? minFps;
+    minSpan = n('minSpan')?.toInt() ?? minSpan;
+    maxJump = n('maxJump')?.toDouble() ?? maxJump;
+    bandFrames = n('bandFrames')?.toInt() ?? bandFrames;
+    visualOnly = j['visualOnly'] as bool? ?? visualOnly;
   }
+
+  ScreeningSettings copy() => ScreeningSettings()..read(toJson());
 }
 
 /// Upload state of a delivery saved on this phone.
@@ -324,13 +374,10 @@ class Store extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Admin: new thresholds and default model for every phone (FR-M5-03).
-  Future<void> saveScreening({required double minScore, required int maxSpread, required String pass2Model}) async {
-    final next = ScreeningSettings()
-      ..minScore = minScore
-      ..maxSpread = maxSpread
-      ..pass2Model = pass2Model;
-    if (!onPhone) await _api.putScreening(next.toJson());
+  /// Admin: a new screening policy for every phone (FR-M5-07). Saving makes a new version.
+  Future<void> saveScreening(ScreeningSettings next) async {
+    next = next.copy()..version = settings.version + 1;
+    if (!onPhone) next.read(await _api.putScreening(next.toJson()));
     settings.read(next.toJson());
     await _db.putDoc('settings', settings.toJson());
     notifyListeners();
@@ -466,6 +513,9 @@ class Store extends ChangeNotifier {
     if (syncOf(a) == SyncState.uploaded) await _enqueue('deliveryInfo', a.id);
   }
 
+  /// A run the app declined to measure, for the admin's coverage numbers (FR-M5-04).
+  Future<void> attemptLogged(String id) => _enqueue('attempt', id);
+
   Future<void> correctionChanged(Analysis a) async {
     if (syncOf(a) == SyncState.uploaded || syncOf(a) == SyncState.queued) await _enqueue('correction', a.id);
   }
@@ -517,87 +567,21 @@ class Store extends ChangeNotifier {
     }
   }
 
-  // ---- team data for the admin views: from the team server, or on this phone only, from the phone
+  // ---- team data for the admin views (A11): one interface, a phone and a server implementation
 
-  /// Every delivery the admin looks after. [review] is flagged, unreviewed or reviewed, as on the server.
-  Future<List<Analysis>> teamDeliveries({String? review}) async {
-    if (!onPhone) {
-      return (await _api.deliveries(review: review, limit: 1000)).map((j) => Analysis(j, remote: true)).toList();
-    }
-    final all = await deliveries();
-    return switch (review) {
-      'flagged' => all.where((a) => a.needsCheck && !a.reviewed).toList(),
-      'unreviewed' => all.where((a) => !a.reviewed).toList(),
-      'reviewed' => all.where((a) => a.reviewed).toList(),
-      _ => all,
-    };
-  }
+  /// Where the admin views read from: the team server, or on this phone only, the phone itself.
+  TeamData get team => onPhone ? PhoneTeamData(this) : ServerTeamData(_api);
 
-  Future<List<Bowler>> teamBowlers() async => onPhone ? [...bowlers] : (await _api.bowlers()).map(Bowler.fromJson).toList();
-
-  /// Counts for the admin overview, in the server's shape.
-  Future<Map<String, dynamic>> overview() async {
-    if (!onPhone) return _api.overview();
-    final all = await deliveries();
-    int n(bool Function(Analysis a) f) => all.where(f).length;
-    return {
-      'deliveries': all.length,
-      'toReview': n((a) => a.needsCheck && !a.reviewed),
-      'reviewed': n((a) => a.reviewed),
-      'bowlers': bowlers.length,
-      'bowlersWithoutConsent': bowlers.where((b) => !b.consent).length,
-      'coachesActive': 0,
-      'coachesPending': 0,
-      'checkReasons': [
-        {'label': 'AH confidence below threshold', 'count': n((a) => a.ahScore < a.minScore)},
-        {'label': 'BR confidence below threshold', 'count': n((a) => a.brScore < a.minScore)},
-        {'label': 'Pose models disagree on a frame', 'count': n((a) => a.ahSpread > a.maxSpread || a.brSpread > a.maxSpread)},
-        {'label': 'Frames corrected by hand', 'count': n((a) => a.corrected)},
-      ],
-      'bins': [
-        for (final b in ['clean', 'degraded', 'reject']) {'label': '${b[0].toUpperCase()}${b.substring(1)}', 'count': n((a) => a.bin == b)},
-        {'label': 'Not reviewed', 'count': n((a) => a.bin == null)},
-      ],
-    };
-  }
-
-  /// Recent changes from the server's audit log. On this phone only there is no log.
-  Future<List<Map<String, dynamic>>> activity({int limit = 60}) async => onPhone ? [] : _api.audit(limit: limit);
+  Future<List<Analysis>> teamDeliveries({String? review}) => team.deliveries(review: review);
+  Future<List<Bowler>> teamBowlers() => team.bowlers();
+  Future<Map<String, dynamic>> overview() => team.overview();
+  Future<List<Map<String, dynamic>>> activity({int limit = 60}) => team.activity(limit: limit);
+  Future<String> labelsCsv() => team.labelsCsv();
 
   /// The admin confirms AH and BR and sorts the clip (UC5). The confirmed frames become its label.
   Future<void> review(Analysis a, {required int ah, required int br, required String bin}) async {
-    if (!onPhone) {
-      a.json.addAll(await _api.review(a.id, ah: ah, br: br, bin: bin));
-      return;
-    }
-    a.json
-      ..['correctedAh'] = ah == a.detectedAh ? null : ah
-      ..['correctedBr'] = br == a.detectedBr ? null : br
-      ..['bin'] = bin
-      ..['reviewedAt'] = DateTime.now().millisecondsSinceEpoch
-      ..['reviewedBy'] = account!.name;
-    await a.save();
+    await team.review(a, ah: ah, br: br, bin: bin);
     notifyListeners();
-  }
-
-  /// Confirmed labels as CSV, the same columns as the server's export (and data/labels.csv's frame columns).
-  Future<String> labelsCsv() async {
-    if (!onPhone) return _api.labelsCsv();
-    String cell(Object? v) {
-      final t = '${v ?? ''}';
-      return RegExp(r'[",\r\n]').hasMatch(t) ? '"${t.replaceAll('"', '""')}"' : t;
-    }
-
-    final rows = (await teamDeliveries(review: 'reviewed'))..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    return [
-      'delivery_id,coach,bowler,recorded_at,ah_frame,br_frame,detected_ah,detected_br,bin,reviewed_by',
-      for (final a in rows)
-        [a.id, account!.name, a.bowler, a.createdAt.toUtc().toIso8601String(), a.ah, a.br, a.detectedAh, a.detectedBr, a.bin,
-                a.json['reviewedBy']]
-            .map(cell)
-            .join(','),
-      '',
-    ].join('\r\n');
   }
 
   // ---- outbox
@@ -704,7 +688,18 @@ class Store extends ChangeNotifier {
         if (a != null) await _api.putDelivery(id, deliveryBody(a));
       case 'correction':
         final a = await Pipeline.instance.load(id);
-        if (a != null) await _ignore404(() => _api.correct(id, a.json['correctedAh'] as int?, a.json['correctedBr'] as int?));
+        if (a != null) {
+          await _ignore404(() => _api.correct(id, a.json['correctedAh'] as int?, a.json['correctedBr'] as int?,
+              measurement: a.measurement?.json));
+        }
+      case 'attempt':
+        final at = (await Pipeline.instance.attempts()).where((x) => x['id'] == id).firstOrNull;
+        if (at != null) {
+          await _api.putAttempt(id, {
+            for (final k in ['bowlerId', 'createdAt', 'code', 'stage', 'message', 'detail', 'pass2Model', 'policyVersion', 'appVersion'])
+              k: at[k],
+          });
+        }
       case 'deleteDelivery':
         await _ignore404(() => _api.deleteDelivery(id));
     }
@@ -723,8 +718,10 @@ class Store extends ChangeNotifier {
       'bowlerId', 'sessionId', 'createdAt', 'source', 'frameCount', 'width', 'height', 'windowStart', 'windowEnd', 'ah', 'br',
       'correctedAh', 'correctedBr', 'ahScore', 'brScore', 'ahSpread', 'brSpread', 'minScore', 'maxSpread', 'pass2Model',
       'pass2Accelerator', 'pass1Ms', 'pass2Ms', 'keypoints',
+      // 1.13: capture, policy and model provenance (FR-M10-07, FR-M13-01, FR-M13-03); older servers ignore them.
+      'captureFps', 'playFps', 'fps', 'fpsAssumed', 'durationMs', 'armVisibility', 'policyVersion', 'models',
     ];
-    return {for (final k in keys) k: a.json[k], 'appVersion': appVersion};
+    return {for (final k in keys) k: a.json[k], 'appVersion': a.json['appVersion'] ?? appVersion, 'measurement': a.measurement?.json};
   }
 
   Future<Uint8List> _framesZip(Analysis a) async {

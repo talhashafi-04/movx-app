@@ -195,10 +195,15 @@ class Api {
   Future<Map<String, dynamic>> delivery(String id) async => await _json('GET', '/deliveries/$id') as Map<String, dynamic>;
   Future<void> putDelivery(String id, Map<String, dynamic> body) => _json('PUT', '/deliveries/$id', json: body);
   Future<void> putFrames(String id, Uint8List zip) => _send('PUT', '/deliveries/$id/frames', bytes: zip, contentType: 'application/zip');
-  Future<void> correct(String id, int? ah, int? br) =>
-      _json('PATCH', '/deliveries/$id/correction', json: {'correctedAh': ah, 'correctedBr': br});
-  Future<Map<String, dynamic>> review(String id, {required int ah, required int br, required String bin}) async =>
-      await _json('POST', '/deliveries/$id/review', json: {'ah': ah, 'br': br, 'bin': bin}) as Map<String, dynamic>;
+  Future<void> correct(String id, int? ah, int? br, {Map<String, dynamic>? measurement}) => _json('PATCH',
+      '/deliveries/$id/correction', json: {'correctedAh': ah, 'correctedBr': br, 'measurement': ?measurement});
+
+  /// A rejected or failed run, without frames (FR-M5-04). Safe to retry.
+  Future<void> putAttempt(String id, Map<String, dynamic> body) => _json('PUT', '/attempts/$id', json: body);
+  Future<Map<String, dynamic>> review(String id,
+          {required int ah, required int br, required String bin, Map<String, dynamic>? measurement}) async =>
+      await _json('POST', '/deliveries/$id/review', json: {'ah': ah, 'br': br, 'bin': bin, 'measurement': ?measurement})
+          as Map<String, dynamic>;
   Future<void> deleteDelivery(String id) => _json('DELETE', '/deliveries/$id');
 
   /// A delivery-window still. Fetched through [_send] so an expired access token is refreshed first.
@@ -209,7 +214,8 @@ class Api {
   // ---- settings and admin
 
   Future<Map<String, dynamic>> screening() async => await _json('GET', '/settings/screening') as Map<String, dynamic>;
-  Future<void> putScreening(Map<String, dynamic> s) => _json('PUT', '/settings/screening', json: s);
+  Future<Map<String, dynamic>> putScreening(Map<String, dynamic> s) async =>
+      await _json('PUT', '/settings/screening', json: s) as Map<String, dynamic>;
   Future<Map<String, dynamic>> overview() async => await _json('GET', '/admin/overview') as Map<String, dynamic>;
   Future<String> labelsCsv() async => (await _send('GET', '/admin/labels.csv')).body;
   Future<List<Map<String, dynamic>>> audit({int limit = 30}) async =>

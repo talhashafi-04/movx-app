@@ -3,8 +3,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'elbow.dart';
-
+import 'measurement.dart';
 import 'pipeline.dart';
+import 'store.dart';
 import 'theme.dart';
 
 const _edges = [
@@ -296,3 +297,24 @@ class StatusPill extends StatelessWidget {
       ]);
 }
 
+
+/// A delivery's stored extension for list rows: "4.9°" over its verdict word (FR-M4-05). Rows without a
+/// stored measurement (not measured yet) show a dash; visual-only mode shows no number to coaches.
+class ExtensionTag extends StatelessWidget {
+  const ExtensionTag(this.a, {super.key});
+  final Analysis a;
+  @override
+  Widget build(BuildContext context) {
+    final m = a.measurement;
+    if (Store.instance.settings.visualOnly && Store.instance.account?.role != Role.admin) {
+      return const SizedBox.shrink();
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
+      Text(m?.measured == true ? '${m!.value!.toStringAsFixed(1)}°' : '–',
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: C.ink900)),
+      const SizedBox(height: 2),
+      Text(m?.verdict.label ?? 'Not measured',
+          style: TextStyle(fontSize: 11, color: m?.verdict == Verdict.lookCloser ? C.ochre : C.ink500)),
+    ]);
+  }
+}

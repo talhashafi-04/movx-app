@@ -238,3 +238,63 @@ def test_old_uploads_rejudged_with_current_settings(client, admin, coach):
     d = client.get(f"{V}/deliveries/{did}", headers=auth(t)).json()
     assert d["needsCheck"] is False and d["maxSpread"] == 2  # the stored value stays for the audit trail
     assert client.get(f"{V}/admin/overview", headers=auth(a)).json()["toReview"] == 0
+
+
+def _measurement(ah=272, br=277, value=4.9, verdict="clear"):
+    return {"deliveryId": "x", "method": "2d", "algorithm": "elbow-2d-2", "ah": ah, "br": br, "value": value,
+            "bandLo": 3.1, "bandHi": 6.0, "verdict": verdict, "poseModel": "yolo26x-pose_int8w.tflite", "thetaBr": 170.0}
+
+
+def test_measurement_and_provenance_are_stored(client, admin, coach):
+    """FR-M4-05, FR-M13-03: the phone's extension, verdict and model hashes reach the server and the overview."""
+    t, a = coach["accessToken"], admin["accessToken"]
+    bid, did = bowler(client, t), new_id()
+    body = delivery_body(bid, measurement=_measurement(), fps=240, fpsAssumed=False, captureFps=240, policyVersion=3,
+                         models={"yolo26x-pose_int8w.tflite": "ab" * 32}, appVersion="1.13.0")
+    r = client.put(f"{V}/deliveries/{did}", json=body, headers=auth(t))
+    assert r.status_code == 200, r.text
+    d = client.get(f"{V}/deliveries/{did}", headers=auth(t)).json()
+    assert d["measurement"]["value"] == 4.9 and d["measurement"]["thetaBr"] == 170.0
+    assert d["policyVersion"] == 3 and d["fps"] == 240 and d["appVersion"] == "1.13.0"
+    # a correction carries the new measurement
+    r = client.patch(f"{V}/deliveries/{did}/correction",
+                     json={"correctedBr": 278, "measurement": _measurement(br=278, value=16.2, verdict="lookCloser")}, headers=auth(t))
+    assert r.json()["measurement"]["verdict"] == "lookCloser"
+    ov = client.get(f"{V}/admin/overview", headers=auth(a)).json()
+    assert {v["label"]: v["count"] for v in ov["verdicts"]}["Look closer"] == 1
+    # an admin review carries the measurement at the confirmed frames; one at other frames is ignored
+    ah = d["ah"]
+    r = client.post(f"{V}/deliveries/{did}/review", headers=auth(a),
+                    json={"ah": ah, "br": 279, "bin": "clean", "measurement": _measurement(ah=ah, br=279, value=17.0, verdict="lookCloser")})
+    assert r.status_code == 200, r.text
+    assert r.json()["measurement"]["value"] == 17.0
+    r = client.post(f"{V}/deliveries/{did}/review", headers=auth(a),
+                    json={"ah": ah, "br": 280, "bin": "clean", "measurement": _measurement(ah=ah, br=1, value=1.0)})
+    assert r.json()["measurement"]["value"] == 17.0
+    # an older phone's upload, without the new fields, still works
+    assert client.put(f"{V}/deliveries/{new_id()}", json=delivery_body(bid), headers=auth(t)).status_code == 200
+
+
+def test_attempts_are_logged_without_frames(client, admin, coach):
+    """FR-M5-04 / TC-20: rejected runs reach the server with their reason code."""
+    t, a = coach["accessToken"], admin["accessToken"]
+    bid, aid = bowler(client, t), new_id()
+    body = {"bowlerId": bid, "createdAt": 1763300000000, "code": "not_slow_motion", "stage": "Finding the delivery",
+            "message": "This clip doesn't look like 240 fps slow motion.", "policyVersion": 1, "appVersion": "1.13.0"}
+    assert client.put(f"{V}/attempts/{aid}", json=body, headers=auth(t)).status_code == 200
+    assert client.put(f"{V}/attempts/{aid}", json=body, headers=auth(t)).status_code == 200  # retry is safe
+    assert client.put(f"{V}/attempts/{new_id()}", json=body | {"bowlerId": "not-mine"}, headers=auth(t)).json()["bowlerId"] is None
+    assert client.get(f"{V}/attempts", headers=auth(t)).status_code == 403
+    rows = client.get(f"{V}/attempts", headers=auth(a)).json()
+    assert len(rows) == 2 and rows[0]["code"] == "not_slow_motion"
+    ov = client.get(f"{V}/admin/overview", headers=auth(a)).json()
+    assert ov["attempts"] == 2 and ov["attemptReasons"][0] == {"label": "not_slow_motion", "count": 2}
+
+
+def test_policy_versions_count_up(client, admin):
+    a = admin["accessToken"]
+    s = client.get(f"{V}/settings/screening", headers=auth(a)).json()
+    assert s["version"] == 0 and s["minArmConf"] == 0.4 and s["visualOnly"] is False
+    r1 = client.put(f"{V}/settings/screening", json=s | {"minArmConf": 0.6}, headers=auth(a)).json()
+    r2 = client.put(f"{V}/settings/screening", json=r1 | {"visualOnly": True}, headers=auth(a)).json()
+    assert (r1["version"], r2["version"]) == (1, 2) and r2["minArmConf"] == 0.6 and r2["visualOnly"] is True

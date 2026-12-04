@@ -14,12 +14,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-/** A clip the app can't measure, with a reason and what to do about it (FR13). */
-class Rejected(val reason: String, val fix: String, val detail: String? = null) : Exception(reason)
+/** A clip the app can't measure (FR13). [code] is from the fixed catalogue in the app (reasons.dart, FR-M5-05). */
+class Rejected(val code: String, val reason: String, val fix: String, val detail: String? = null) : Exception(reason)
 
 class Cancelled : Exception("cancelled")
 
@@ -44,11 +45,26 @@ class Analyzer(
     private val cancelled: () -> Boolean,
 ) {
     private val env by lazy { Environment.create(context) }
+
+    // Quality gates from the versioned screening policy the app passes in (FR-M5-07); defaults match policy 0.
+    private var minScore = MIN_SCORE
+    private var minArmConf = MIN_ARM_CONF
+    private var minFps = MIN_FPS
+    private var minSpan = MIN_SPAN
+
+    private fun readPolicy(meta: Map<String, Any?>) {
+        val p = meta["policy"] as? Map<*, *> ?: return
+        (p["rejectScore"] as? Number)?.let { minScore = it.toFloat() }
+        (p["minArmConf"] as? Number)?.let { minArmConf = it.toDouble() }
+        (p["minFps"] as? Number)?.let { minFps = it.toFloat() }
+        (p["minSpan"] as? Number)?.let { minSpan = it.toInt() }
+    }
     private val tcn by lazy { context.assets.open("models/tcn.bin").use { Tcn.load(it) } }
 
     /** [meta] (coach, bowler, session, thresholds, app version) is written into result.json with the
      *  measurement, so a delivery is never saved without its owner (A3). */
     fun analyze(uri: Uri, outDir: File, meta: Map<String, Any?> = emptyMap()): JSONObject {
+        readPolicy(meta)
         val r = MediaMetadataRetriever()
         val rotation: Int
         val durationMs: Long
@@ -62,14 +78,14 @@ class Analyzer(
             estimate = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull()
                 ?: (durationMs * 30 / 1000).toInt()
         } catch (e: Exception) {
-            throw Rejected("This video can't be opened.", "Try exporting the clip again as MP4, or record it in the app.")
+            throw Rejected("cant_open", "This video can't be opened.", "Try exporting the clip again as MP4, or record it in the app.")
         } finally {
             r.release()
         }
         // A slow-motion tag below 100 fps means the camera really filmed at that rate (FR4).
         val tagged = captureFps?.takeIf { it > 0f }
-        if (tagged != null && tagged < MIN_FPS) {
-            throw Rejected("This clip was filmed at ${tagged.roundToInt()} fps.",
+        if (tagged != null && tagged < minFps) {
+            throw Rejected("low_capture_fps", "This clip was filmed at ${tagged.roundToInt()} fps.",
                 "movx needs 240 fps slow motion. Record in the app, or in the phone's slow-motion mode.")
         }
         val video = VideoFrames(context, uri, rotation)
@@ -98,19 +114,19 @@ class Analyzer(
         // Known capture rate: the slow-motion tag (in-app and most phone slow-motion files), or a file that
         // plays at a high rate. A slow-motion clip re-shared at 30 fps (WhatsApp, editors) has neither, so its
         // rate is judged from the delivery itself below.
-        val knownFps: Float? = tagged ?: playFps.takeIf { it >= MIN_FPS }
+        val knownFps: Float? = tagged ?: playFps.takeIf { it >= minFps }
         val fpsNote = "Plays at ${playFps.roundToInt()} fps, " +
             (if (tagged != null) "tagged ${tagged.roundToInt()} fps." else "no slow-motion tag.")
         val diag = "Read $total frames ($size1, rotation $rotation). Person found in $people1. Model on $pass1Acc. $fpsNote"
         val normalSpeed = if (knownFps == null)
             " It plays at ${playFps.roundToInt()} fps with no slow-motion tag: if it was filmed at normal speed, movx can't measure it." else ""
-        if (total < 60) throw Rejected("The clip is too short ($total frames).", "Record from the start of the run-up until after release.", diag)
+        if (total < 60) throw Rejected("too_short", "The clip is too short ($total frames).", "Record from the start of the run-up until after release.", diag)
         val t1 = SystemClock.elapsedRealtime()
         progress("Finding the delivery", 0.0)
         val ev1 = events(rough, total)
-            ?: throw Rejected("No bowler was found in the clip.", "Film side-on with the whole bowler in frame.", diag)
-        if (ev1.ahScore < MIN_SCORE || ev1.brScore < MIN_SCORE) {
-            throw Rejected("No delivery was found in the clip.",
+            ?: throw Rejected("no_bowler", "No bowler was found in the clip.", "Film side-on with the whole bowler in frame.", diag)
+        if (ev1.ahScore < minScore || ev1.brScore < minScore) {
+            throw Rejected("no_delivery", "No delivery was found in the clip.",
                 "Make sure the whole action, from arm horizontal to release, is in the recording.$normalSpeed", diag)
         }
         checkSpan(ev1.br - ev1.ah, diag)
@@ -139,18 +155,18 @@ class Analyzer(
         val t2 = SystemClock.elapsedRealtime()
         progress("Finding AH and BR", 0.0)
         val ev2 = (if (n > 0) events(fine, n) else null)
-            ?: throw Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
+            ?: throw Rejected("bowler_lost", "The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
         checkSpan(ev2.br - ev2.ah, diag)
         val armConf = armVisibility(fine, n)
-        if (armConf < MIN_ARM_CONF) {
-            throw Rejected("The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.", diag)
+        if (armConf < minArmConf) {
+            throw Rejected("arm_not_visible", "The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.", diag)
         }
         val t3 = SystemClock.elapsedRealtime()
 
         val kp = JSONArray()
         for (idx in 0 until n * 51) fine[idx].let { kp.put(if (it.isNaN()) JSONObject.NULL else ((it * 10).roundToInt() / 10.0)) }
         val res = JSONObject()
-            .put("version", 1)
+            .put("version", 2)
             .put("id", outDir.name)
             .put("createdAt", System.currentTimeMillis())
             .put("source", displayName(uri))
@@ -171,7 +187,8 @@ class Analyzer(
             .put("pass1Accelerator", pass1Acc).put("pass2Accelerator", pass2Acc)
             .put("pass1Ms", t1 - t0).put("pass2Ms", t2 - t1).put("tcnMs", t3 - t2)
             .put("keypoints", kp)
-        for ((k, v) in meta) if (!res.has(k)) res.put(k, v ?: JSONObject.NULL)
+            .put("models", JSONObject(modelHashes(listOf(pass1Model, pass2Model, "tcn.bin"))))
+        for ((k, v) in meta) if (!res.has(k)) res.put(k, JSONObject.wrap(v) ?: JSONObject.NULL)
         writeAtomic(File(outDir, "result.json"), res.toString())
         return res
     }
@@ -182,8 +199,8 @@ class Analyzer(
      * a short span is the reliable sign of a normal-speed clip.
      */
     private fun checkSpan(span: Int, diag: String) {
-        if (span < MIN_SPAN) {
-            throw Rejected("This clip doesn't look like 240 fps slow motion.",
+        if (span < minSpan) {
+            throw Rejected("not_slow_motion", "This clip doesn't look like 240 fps slow motion.",
                 "Arm horizontal to release lasts only $span frames here; at 240 fps it takes about 18 to 35. " +
                     "Record in the app or in the phone's slow-motion mode, and import the original file, " +
                     "not a WhatsApp or edited copy.", diag)
@@ -211,6 +228,18 @@ class Analyzer(
         return if (c == 0) 0.0 else s / c
     }
 
+    /** SHA-256 of each model file, so a result names the exact weights it came from (FR-M13-03). */
+    private fun modelHashes(names: List<String>): Map<String, String> = names.associateWith { name ->
+        hashes.getOrPut(name) {
+            val md = MessageDigest.getInstance("SHA-256")
+            context.assets.open("models/$name").use { inp ->
+                val buf = ByteArray(1 shl 16)
+                while (true) { val r = inp.read(buf); if (r < 0) break; md.update(buf, 0, r) }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+
     private fun saveJpeg(b: Bitmap, f: File) {
         val s = min(1f, SAVE_MAX / max(b.width, b.height).toFloat())
         val small = if (s < 1f) Bitmap.createScaledBitmap(b, (b.width * s).roundToInt(), (b.height * s).roundToInt(), true) else b
@@ -226,6 +255,7 @@ class Analyzer(
     }
 
     companion object {
+        private val hashes = mutableMapOf<String, String>()
         const val MARGIN = 60
         const val PASS1_SIDE = 640
         const val SAVE_MAX = 1280
