@@ -21,7 +21,8 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
     private var inputs: List<com.google.ai.edge.litert.TensorBuffer>
     private var outputs: List<com.google.ai.edge.litert.TensorBuffer>
     val inputSize: Int
-    private val nAnchors: Int
+    private val outRows: Int
+    private val outCols: Int
     private val boxed: Bitmap
     private val canvas: Canvas
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -42,7 +43,8 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
         val inDims = model.getInputTensorType("args_0").layout?.dimensions ?: listOf(1, 3, 640, 640)
         val outDims = model.getOutputTensorType("output_0").layout?.dimensions ?: listOf(1, 56, 8400)
         inputSize = inDims[2]
-        nAnchors = outDims[2]
+        outRows = outDims[1]
+        outCols = outDims[2]
         inputs = model.createInputBuffers()
         outputs = model.createOutputBuffers()
         boxed = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
@@ -90,7 +92,7 @@ class PoseModel(context: Context, env: Environment, val asset: String) : AutoClo
         }
         inputs[0].writeFloat(input)
         model.run(inputs, outputs)
-        return PoseDecode.decode(outputs[0].readFloat(), nAnchors, lb)
+        return PoseDecode.decode(outputs[0].readFloat(), outRows, outCols, lb)
     }
 
     override fun close() = closeModel()

@@ -79,15 +79,19 @@ class _ResultScreenState extends State<ResultScreen> {
           Expanded(child: _event('Ball release', 'BR', br, a.brConfident, (v) => setState(() => br = v))),
         ]),
         const SizedBox(height: 12),
-        Text('${br - ah} frames from AH to BR (${((br - ah) / 240 * 1000).round()} ms at 240 fps).',
-            style: const TextStyle(color: C.ink700)),
+        Text('Arm horizontal to release took ${((br - ah) / 240 * 1000).round()} ms.', style: const TextStyle(color: C.ink700)),
+        if (!a.ahConfident || !a.brConfident) ...[
+          const SizedBox(height: 4),
+          const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
+              style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+        ],
         if (dirty) ...[
           const SizedBox(height: 12),
           FilledButton(onPressed: _save, child: const Text('Save correction')),
         ] else if (a.corrected) ...[
           const SizedBox(height: 8),
-          Text('Corrected by hand. Detected: AH ${a.detectedAh}, BR ${a.detectedBr}.',
-              style: const TextStyle(fontSize: 12, color: C.ink500)),
+          const Text('You corrected these frames by hand.',
+              style: TextStyle(fontSize: 12, color: C.ink500)),
         ],
         const SizedBox(height: 16),
         OutlinedButton.icon(
@@ -95,30 +99,17 @@ class _ResultScreenState extends State<ResultScreen> {
           icon: const Icon(Icons.play_circle_outline),
           label: const Text('Open annotated replay'),
         ),
-        const SizedBox(height: 24),
-        const SectionHeading('How this was measured', eyebrow: 'Details'),
-        const SizedBox(height: 8),
-        _row('Clip', '${a.frameCount} frames'),
-        _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
-        _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
-        _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
-        _row('Pose model', '${a.json['pass2Model']} on ${a.json['pass2Accelerator']}'),
-        _row(kIsWeb ? 'Processing time' : 'Time on phone', '${(((a.json['pass1Ms'] as int) + (a.json['pass2Ms'] as int)) / 1000).toStringAsFixed(1)} s '
-            '(scan ${((a.json['pass1Ms'] as int) / 1000).toStringAsFixed(1)} s, measure ${((a.json['pass2Ms'] as int) / 1000).toStringAsFixed(1)} s)'),
-        const SizedBox(height: 20),
+        const SizedBox(height: 4),
+        TextButton(
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsScreen(analysis: a))),
+          style: TextButton.styleFrom(foregroundColor: C.ink500),
+          child: const Text('Technical details'),
+        ),
+        const SizedBox(height: 12),
         const Text(disclaimer, style: TextStyle(fontSize: 11, color: C.ink500, height: 1.4)),
       ]),
     );
   }
-
-  Widget _row(String k, String v) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper200))),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 130, child: Text(k, style: const TextStyle(fontSize: 13, color: C.ink700))),
-          Expanded(child: Text(v, style: const TextStyle(fontSize: 13, color: C.ink900))),
-        ]),
-      );
 
   Widget _event(String name, String short, int frame, bool confident, ValueChanged<int> set) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -150,4 +141,41 @@ class _ResultScreenState extends State<ResultScreen> {
       ]),
     ]);
   }
+}
+
+/// The numbers behind one result, for the team and testers. Kept off the result page.
+class DetailsScreen extends StatelessWidget {
+  const DetailsScreen({super.key, required this.analysis});
+  final Analysis analysis;
+
+  @override
+  Widget build(BuildContext context) {
+    final a = analysis;
+    String secs(Object? ms) => ms is int ? '${(ms / 1000).toStringAsFixed(1)} s' : '-';
+    final p1 = a.json['pass1Ms'], p2 = a.json['pass2Ms'];
+    return Scaffold(
+      appBar: AppBar(title: const Text('Technical details')),
+      body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
+        _row('AH / BR frame', '${a.ah} / ${a.br} (${a.br - a.ah} frames apart at 240 fps)'),
+        if (a.corrected) _row('Detected', 'AH ${a.detectedAh}, BR ${a.detectedBr}'),
+        _row('Clip', '${a.frameCount} frames'),
+        _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
+        _row('Event confidence', 'AH ${(a.ahScore * 100).round()}%, BR ${(a.brScore * 100).round()}%'),
+        _row('Model agreement', 'AH within ${a.ahSpread}, BR within ${a.brSpread} frames'),
+        _row('Scan model', '${a.json['pass1Model']} on ${a.json['pass1Accelerator']}'),
+        _row('Pose model', '${a.json['pass2Model']} on ${a.json['pass2Accelerator']}'),
+        _row(kIsWeb ? 'Processing time' : 'Time on phone',
+            p1 is int && p2 is int ? '${secs(p1 + p2)} (scan ${secs(p1)}, measure ${secs(p2)})' : '-'),
+      ]),
+    );
+  }
+
+  Widget _row(String k, String v) => Container(
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper200))),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(width: 130, child: Text(k, style: const TextStyle(fontSize: 13, color: C.ink700))),
+          Expanded(child: Text(v, style: const TextStyle(fontSize: 13, color: C.ink900))),
+        ]),
+      );
 }

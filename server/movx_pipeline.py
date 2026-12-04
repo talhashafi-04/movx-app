@@ -62,7 +62,13 @@ class PoseModel:
 
 
 def decode(o, S, s, x0, y0):
-    """o: (56, N) raw output -> NMS'd people as (area, kpts)."""
+    """o: (56, N) raw output -> NMS'd people as (area, kpts).
+    Also takes end-to-end exports, (N, 57): x1, y1, x2, y2, score, class, 17 x (x, y, conf) in input pixels, already NMS'd."""
+    if o.shape[0] != 56:
+        v = o[o[:, 4] > CONF]
+        xyxy = (v[:, :4] - [x0, y0, x0, y0]) / s
+        return [((b[2] - b[0]) * (b[3] - b[1]),
+                 np.stack([(r[6::3] - x0) / s, (r[7::3] - y0) / s, r[8::3]], 1)) for b, r in zip(xyxy, v)]
     keep = np.flatnonzero(o[4] > CONF)
     if len(keep) == 0:
         return []
