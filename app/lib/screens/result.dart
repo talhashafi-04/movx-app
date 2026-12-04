@@ -107,13 +107,13 @@ class _ResultScreenState extends State<ResultScreen> {
 
   Future<void> _assign() async {
     final b = await pickBowler(context, current: a.bowlerId);
-    if (b == null) return;
+    if (b == null || !mounted) return;
     a.json
       ..['bowlerId'] = b.id
       ..['bowler'] = b.alias;
     await a.save();
     await Store.instance.detailsChanged(a);
-    setState(() {});
+    if (mounted) setState(() {});
   }
 
   late String? bin = a.bin;
@@ -332,13 +332,15 @@ class _ResultScreenState extends State<ResultScreen> {
             const SizedBox(width: 10),
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: StatusPill(!over, good: 'Within ${Elbow.reference.round()}° reference', bad: 'Over ${Elbow.reference.round()}° reference'),
+              // Neutral words and no tick: this is a 2D screening estimate, not a legality pass (UX4).
+              child: Text('${over ? 'Above' : 'Below'} the ${Elbow.reference.round()}° screening line',
+                  style: TextStyle(fontSize: 13, fontWeight: over ? FontWeight.w600 : FontWeight.w500, color: C.ink900)),
             ),
           ]),
           const SizedBox(height: 6),
           Text(
               'The elbow was most bent at frame ${x.tMin} (${x.thetaMin!.round()}°) and straightened to ${x.thetaBr!.round()}° '
-              'at release. 2D estimate from one side-on camera.',
+              'at release. A 2D estimate from one side-on camera, for screening only: not an ICC ruling.',
               style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
           if (a.needsCheck && !a.corrected && !a.reviewed)
             const Padding(

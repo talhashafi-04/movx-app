@@ -15,7 +15,9 @@ abstract class Backend {
 
   /// Makes the bundled demo clip's bytes analysable and returns the handle to pass to [analyze].
   Future<String> putDemoVideo(Uint8List bytes);
-  Future<String> analyze(String video, String pass2Model);
+  /// Starts an analysis with the app-made [id]. [meta] (owner, bowler, session, thresholds, app version)
+  /// is written into the result together with the measurement. Returns the run's id.
+  Future<String> analyze(String video, String pass2Model, {required String id, Map<String, Object?> meta = const {}});
   Future<void> cancel();
 
   Future<List<Map<String, dynamic>>> list();

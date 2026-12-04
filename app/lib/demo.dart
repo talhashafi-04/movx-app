@@ -28,13 +28,19 @@ class Demo {
     final uri = await p.backend.putDemoVideo(bytes);
     // Keep one demo result: drop the previous run's folder.
     final prev = (await p.backend.readStore('demo'))?['id'] as String?;
-    if (prev != null && await p.backend.load(prev) != null) await p.backend.delete(prev);
+    if (prev != null && await p.backend.load(prev) != null) {
+      await p.backend.delete(prev);
+      await p.db.deleteDelivery(prev);
+    }
     if (!context.mounted) return;
     await Navigator.push(
         context,
         MaterialPageRoute(
             builder: (_) => ProcessingScreen(uri: uri, pass2Model: Store.instance.settings.pass2Model, demo: true)));
   }
+
+  /// Remembers the latest demo run, so the next one replaces it.
+  static Future<void> replaced(String id) => Pipeline.instance.backend.writeStore('demo', {'id': id});
 
   /// What the result screen stores on a demo run.
   static Map<String, dynamic> tag() => {'clip': clip, 'ah': labelledAh, 'br': labelledBr};

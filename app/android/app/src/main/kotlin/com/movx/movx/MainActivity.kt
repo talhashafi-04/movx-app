@@ -64,9 +64,11 @@ class MainActivity : FlutterActivity() {
                     if (running) { result.error("busy", "An analysis is already running", null); return@setMethodCallHandler }
                     val uri = Uri.parse(call.argument<String>("uri")!!)
                     val pass2 = call.argument<String>("pass2Model") ?: DEFAULT_PASS2
-                    val id = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    // The app makes a unique id (UUIDv7) so two phones never collide (A1); the timestamp is a fallback.
+                    val id = call.argument<String>("id") ?: SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    val meta = call.argument<Map<String, Any?>>("meta") ?: emptyMap()
                     result.success(id)
-                    analyze(uri, id, pass2)
+                    analyze(uri, id, pass2, meta)
                 }
                 "cancel" -> { cancel = true; result.success(null) }
                 else -> result.notImplemented()
@@ -78,7 +80,7 @@ class MainActivity : FlutterActivity() {
 
     private fun send(method: String, args: Map<String, Any?>) = ui.post { channel.invokeMethod(method, args) }
 
-    private fun analyze(uri: Uri, id: String, pass2: String) {
+    private fun analyze(uri: Uri, id: String, pass2: String, meta: Map<String, Any?>) {
         cancel = false
         running = true
         val out = File(analysesDir(), id).apply { mkdirs() }
@@ -92,7 +94,7 @@ class MainActivity : FlutterActivity() {
                 }
             }, { cancel })
             try {
-                analyzer.analyze(uri, out)
+                analyzer.analyze(uri, out, meta)
                 send("done", mapOf("id" to id))
             } catch (e: Rejected) {
                 out.deleteRecursively()

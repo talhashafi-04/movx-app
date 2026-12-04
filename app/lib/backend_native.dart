@@ -33,8 +33,8 @@ class NativeBackend extends Backend {
   }
 
   @override
-  Future<String> analyze(String video, String pass2Model) async =>
-      (await _ch.invokeMethod<String>('analyze', {'uri': video, 'pass2Model': pass2Model}))!;
+  Future<String> analyze(String video, String pass2Model, {required String id, Map<String, Object?> meta = const {}}) async =>
+      (await _ch.invokeMethod<String>('analyze', {'uri': video, 'pass2Model': pass2Model, 'id': id, 'meta': meta}))!;
   @override
   Future<void> cancel() => _ch.invokeMethod('cancel');
 
@@ -70,8 +70,14 @@ class NativeBackend extends Backend {
   }
 
   @override
-  Future<void> save(String id, Map<String, dynamic> json) async =>
-      File('${await _dir(id)}/result.json').writeAsString(jsonEncode(json));
+  Future<void> save(String id, Map<String, dynamic> json) async => _writeAtomic(File('${await _dir(id)}/result.json'), jsonEncode(json));
+
+  /// Temp file, flush, rename: a kill mid-save never leaves a half-written file (A7, NFR-R4).
+  static Future<void> _writeAtomic(File f, String text) async {
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(text, flush: true);
+    await tmp.rename(f.path);
+  }
 
   @override
   Future<void> delete(String id) async => Directory(await _dir(id)).delete(recursive: true);
@@ -94,8 +100,7 @@ class NativeBackend extends Backend {
   }
 
   @override
-  Future<void> writeStore(String name, Map<String, dynamic> json) async =>
-      (await _store(name)).writeAsString(jsonEncode(json));
+  Future<void> writeStore(String name, Map<String, dynamic> json) async => _writeAtomic(await _store(name), jsonEncode(json));
 
   @override
   Future<Uint8List?> frameBytes(String id, int index) async {

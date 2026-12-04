@@ -13,15 +13,19 @@ import 'store.dart';
 import 'theme.dart';
 
 void main() {
-  // Show build errors as readable text instead of release mode's blank grey box.
-  ErrorWidget.builder = (details) => Material(
-        color: const Color(0xFF2B1A14),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: SelectableText('Something went wrong\n\n${details.exceptionAsString()}\n\n${details.stack}',
-              style: const TextStyle(color: Colors.white, fontSize: 12)),
-        ),
-      );
+  // A plain message instead of release mode's blank grey box; the details stay in debug builds (UX9).
+  ErrorWidget.builder = (details) => kReleaseMode
+      ? const Material(
+          color: C.paper100,
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Text("This part of the screen couldn't be shown. Go back and try again.",
+                  textAlign: TextAlign.center, style: TextStyle(color: C.ink700, fontSize: 15)),
+            ),
+          ),
+        )
+      : ErrorWidget(details.exception);
   runApp(const MovxApp());
 }
 
@@ -92,10 +96,17 @@ class _ShellState extends State<Shell> {
     await showDialog<void>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('movx crashed last time'),
-        content: SingleChildScrollView(child: SelectableText(crash, style: const TextStyle(fontSize: 11))),
+        title: const Text('movx closed unexpectedly'),
+        content: const Text('Sorry about that. Your saved deliveries are safe. '
+            'You can copy a short report for the movx team to help us fix it.'),
         actions: [
-          TextButton(onPressed: () => Clipboard.setData(ClipboardData(text: crash)), child: const Text('Copy')),
+          TextButton(
+              onPressed: () {
+                Clipboard.setData(ClipboardData(text: 'movx $appVersion crash report\n\n$crash'));
+                Navigator.pop(c);
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Report copied. Send it to the movx team.')));
+              },
+              child: const Text('Copy report for the team')),
           TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
         ],
       ),

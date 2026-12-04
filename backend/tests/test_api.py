@@ -222,3 +222,19 @@ def test_delete_bowler_removes_deliveries_and_frames(client, coach, tmp_path):
 def test_audit_log(client, admin, coach):
     log = client.get(f"{V}/admin/audit", headers=auth(admin["accessToken"])).json()
     assert {"user.register", "user.update", "user.login"} <= {e["action"] for e in log}
+
+
+def test_old_uploads_rejudged_with_current_settings(client, admin, coach):
+    """Revamp Decision 7: an unreviewed delivery is judged with today's thresholds, not the ones it was uploaded with."""
+    t, a = coach["accessToken"], admin["accessToken"]
+    bid, did = bowler(client, t), new_id()
+    s = client.get(f"{V}/settings/screening", headers=auth(a)).json()
+    assert s["maxSpread"] == 4  # the default from the 26 held-out clips
+    client.put(f"{V}/settings/screening", json=s | {"maxSpread": 2}, headers=auth(a))
+    client.put(f"{V}/deliveries/{did}", json=delivery_body(bid, ahSpread=4, brSpread=3, maxSpread=2), headers=auth(t))
+    assert [d["id"] for d in client.get(f"{V}/deliveries?review=flagged", headers=auth(a)).json()] == [did]
+    assert client.put(f"{V}/settings/screening", json=s | {"maxSpread": 5}, headers=auth(a)).status_code == 200
+    assert client.get(f"{V}/deliveries?review=flagged", headers=auth(a)).json() == []
+    d = client.get(f"{V}/deliveries/{did}", headers=auth(t)).json()
+    assert d["needsCheck"] is False and d["maxSpread"] == 2  # the stored value stays for the audit trail
+    assert client.get(f"{V}/admin/overview", headers=auth(a)).json()["toReview"] == 0

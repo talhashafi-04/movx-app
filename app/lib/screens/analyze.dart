@@ -32,6 +32,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       await _pick();
       if (bowler == null || !mounted) return;
     }
+    if (_leftArm(bowler)) return;
     final uri = await source();
     if (uri == null || !mounted) return;
     await Navigator.push(
@@ -39,6 +40,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
         MaterialPageRoute(
             builder: (_) => ProcessingScreen(uri: uri, pass2Model: pass2, bowlerId: bowler?.id, sessionId: store.openSession?.id)));
   }
+
+  /// The pipeline measures the right arm only, so a left-arm bowler would get the wrong arm's number (A2).
+  static bool _leftArm(Bowler? b) => b?.arm == Arm.left;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -73,6 +77,19 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
           ]),
         ),
       ),
+      if (_leftArm(b))
+        const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Icon(Icons.block, size: 16, color: C.ochre),
+            SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                  "movx can't measure left-arm bowlers yet: it would measure the wrong arm. Choose a right-arm bowler.",
+                  style: TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4)),
+            ),
+          ]),
+        ),
       const SizedBox(height: 8),
       Row(children: [
         const Icon(Icons.event_note_outlined, size: 16, color: C.ink500),
@@ -92,9 +109,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       const _Check(Icons.speed, '240 fps', 'Recorded in the app or the phone\'s slow-motion mode. Import the original file, not a WhatsApp copy'),
       const _Check(Icons.back_hand_outlined, 'Right-arm bowlers', 'Left-arm actions are not supported yet'),
       const SizedBox(height: 20),
-      FilledButton.icon(onPressed: () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
+      FilledButton.icon(onPressed: _leftArm(b) ? null : () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
       const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
+      OutlinedButton.icon(onPressed: _leftArm(b) ? null : () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
       const SizedBox(height: 4),
       TextButton.icon(
         onPressed: () => Demo.run(context),
@@ -206,7 +223,17 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
   void initState() {
     super.initState();
     p.addListener(_changed);
-    p.analyze(widget.uri, pass2Model: widget.pass2Model);
+    final st = Store.instance.settings;
+    // Everything the result belongs to is written with it, in one save on the phone (A3).
+    p.analyze(widget.uri, pass2Model: widget.pass2Model, meta: widget.demo
+        ? {'coachId': Demo.coachId, 'source': 'Demo clip', 'demo': Demo.tag(), 'minScore': st.minScore, 'maxSpread': st.maxSpread}
+        : {
+            'coachId': Store.instance.account?.id,
+            'bowlerId': widget.bowlerId,
+            'sessionId': widget.sessionId,
+            'minScore': st.minScore,
+            'maxSpread': st.maxSpread,
+          });
   }
 
   @override
@@ -218,42 +245,22 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
   Future<void> _changed() async {
     if (!mounted) return;
     if (p.state == RunState.done && p.runId != null) {
-      final a = await p.load(p.runId!);
+      final a = await p.finished();
       if (!mounted || a == null) return;
       if (widget.demo) {
-        final st = Store.instance.settings;
-        a.json
-          ..['coachId'] = Demo.coachId
-          ..['source'] = 'Demo clip'
-          ..['demo'] = Demo.tag()
-          ..['minScore'] = st.minScore
-          ..['maxSpread'] = st.maxSpread;
-        await p.backend.save(a.id, a.json);
-        await p.backend.writeStore('demo', {'id': a.id});
-        if (!mounted) return;
-        p.state = RunState.idle;
-        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));
-        return;
+        await Demo.replaced(a.id);
+      } else {
+        // The coach chose to upload every delivery after analysis (their standing confirmation, FR-M7-02).
+        final b = Store.instance.bowler(widget.bowlerId);
+        if (Store.instance.autoUpload && b != null && b.consent) await Store.instance.upload(a);
       }
-      // Link the result to the bowler and session, and record the thresholds it is judged with (FR-M5-03).
-      final st = Store.instance.settings;
-      a.json
-        ..['coachId'] = Store.instance.account?.id
-        ..['bowlerId'] = widget.bowlerId
-        ..['sessionId'] = widget.sessionId
-        ..['minScore'] = st.minScore
-        ..['maxSpread'] = st.maxSpread;
-      await a.save();
-      // The coach chose to upload every delivery after analysis (their standing confirmation, FR-M7-02).
-      final b = Store.instance.bowler(widget.bowlerId);
-      if (Store.instance.autoUpload && b != null && b.consent) await Store.instance.upload(a);
       if (!mounted) return;
-      p.state = RunState.idle;
+      p.reset();
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ResultScreen(analysis: a, fresh: true)));
       return;
     }
     if (p.state == RunState.cancelled) {
-      p.state = RunState.idle;
+      p.reset();
       Navigator.pop(context);
       return;
     }
@@ -331,7 +338,7 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         const Spacer(),
         FilledButton(
             onPressed: () {
-              p.state = RunState.idle;
+              p.reset();
               Navigator.pop(context);
             },
             child: const Text('Try another clip')),

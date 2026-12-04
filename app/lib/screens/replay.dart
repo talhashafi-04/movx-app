@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -39,24 +40,34 @@ class _ReplayScreenState extends State<ReplayScreen> {
         // Only move on once the current picture is up, so a slow phone plays slower instead of
         // letting the skeleton and timeline run ahead of the video.
         setState(() => frame++);
+        if (frame % 10 == 0) _warm();
       }
     });
     setState(() {});
   }
 
-  void _go(int f) => setState(() => frame = f.clamp(a.windowStart, a.windowEnd));
+  void _go(int f) {
+    setState(() => frame = f.clamp(a.windowStart, a.windowEnd));
+    _warm();
+  }
 
   @override
   void initState() {
     super.initState();
-    // Warm the image cache so stepping is smooth. Frames are decoded at screen width, and the
-    // cache is raised so the whole window (about 150 frames) fits.
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 300 << 20;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (var f = a.windowStart; f <= a.windowEnd; f += 1) {
-        precacheImage(ResizeImage(a.frameImage(f), width: _decodeWidth, policy: ResizeImagePolicy.fit), context);
-      }
-    });
+    // Decode about 30 frames ahead of the playhead (and a few behind) instead of the whole window, so
+    // low-end phones aren't pushed for memory (UX code review). Frames are decoded at screen width.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _warm());
+  }
+
+  final _warmed = <int>{};
+
+  void _warm() {
+    if (!mounted) return;
+    final from = math.max(a.windowStart, frame - 8), to = math.min(a.windowEnd, frame + 30);
+    for (var f = from; f <= to; f++) {
+      if (_warmed.add(f)) precacheImage(ResizeImage(a.frameImage(f), width: _decodeWidth, policy: ResizeImagePolicy.fit), context);
+    }
+    _warmed.removeWhere((f) => f < from || f > to);
   }
 
   int get _decodeWidth {
@@ -67,7 +78,6 @@ class _ReplayScreenState extends State<ReplayScreen> {
   @override
   void dispose() {
     timer?.cancel();
-    PaintingBinding.instance.imageCache.maximumSizeBytes = 100 << 20;
     super.dispose();
   }
 

@@ -55,7 +55,8 @@ class WebBackend extends Backend {
   }
 
   @override
-  Future<String> analyze(String video, String pass2Model) {
+  Future<String> analyze(String video, String pass2Model, {required String id, Map<String, Object?> meta = const {}}) {
+    // The dev server makes its own run id; Pipeline merges [meta] into the result when it is done.
     final f = _files.remove(video)!;
     final form = web.FormData()
       ..append('video', f, f.name)

@@ -20,9 +20,12 @@ class C {
   static const seam = Color(0xFF3A4352);
   static const willow = joint;                    // the bowling arm, i.e. the measured joint
   static const turf = Color(0xFF2F7D57);         // confident
-  static const ochre = Color(0xFFB7791F);        // check
+  static const ochre = Color(0xFF8A5A0F);        // check: 5.5:1 on paper, readable as text (UX5)
   static const film = Color(0xFF0B1019);
 }
+
+/// Component text styles don't inherit ThemeData.fontFamily, so each names Hanken Grotesk (UX6).
+const font = 'HankenGrotesk';
 
 ThemeData buildTheme() {
   final base = ThemeData(
@@ -44,7 +47,7 @@ ThemeData buildTheme() {
       foregroundColor: C.ink900,
       elevation: 0,
       scrolledUnderElevation: 0,
-      titleTextStyle: TextStyle(fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900),
+      titleTextStyle: TextStyle(fontFamily: font, fontSize: 19, fontWeight: FontWeight.w600, color: C.ink900),
     ),
     dividerTheme: const DividerThemeData(color: C.paper300, thickness: 1, space: 1),
     filledButtonTheme: FilledButtonThemeData(
@@ -53,7 +56,7 @@ ThemeData buildTheme() {
         foregroundColor: C.paper50,
         minimumSize: const Size.fromHeight(52),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        textStyle: const TextStyle(fontFamily: font, fontSize: 16, fontWeight: FontWeight.w600),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -62,12 +65,17 @@ ThemeData buildTheme() {
         minimumSize: const Size.fromHeight(48),
         side: const BorderSide(color: C.paper300),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        textStyle: const TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600),
       ),
     ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(textStyle: const TextStyle(fontFamily: font, fontSize: 15, fontWeight: FontWeight.w600)),
+    ),
+    snackBarTheme: const SnackBarThemeData(contentTextStyle: TextStyle(fontFamily: font, fontSize: 14, color: C.paper50)),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: C.paper50,
       indicatorColor: C.paper200,
-      labelTextStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12, color: C.ink700)),
+      labelTextStyle: WidgetStateProperty.all(const TextStyle(fontFamily: font, fontSize: 12, color: C.ink700)),
     ),
   );
 }

@@ -37,7 +37,7 @@ class FakeBackend extends Backend {
   @override
   Future<String> putDemoVideo(Uint8List bytes) async => 'demo';
   @override
-  Future<String> analyze(String video, String pass2Model) async => '';
+  Future<String> analyze(String video, String pass2Model, {required String id, Map<String, Object?> meta = const {}}) async => id;
   @override
   Future<void> cancel() async {}
   @override

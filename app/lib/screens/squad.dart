@@ -139,11 +139,12 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
       builder: (c) => AlertDialog(
         title: Text('Remove ${widget.bowler!.alias}?'),
         content: Text(Store.instance.onPhone
-            ? 'Their deliveries stay on this phone, no longer linked to a bowler.'
-            : 'Their uploaded deliveries are deleted from the team server. Copies on this phone stay, no longer linked to a bowler.'),
+            ? 'All their deliveries and frames are deleted from this phone. Do this when consent is withdrawn.'
+            : 'All their deliveries and frames are deleted from this phone and from the team server. '
+                'Do this when consent is withdrawn.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Keep')),
-          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove')),
+          TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('Remove and delete')),
         ],
       ),
     );

@@ -11,7 +11,7 @@ from ..deps import DB, AdminUser, CurrentUser
 from ..models import AuditEvent, Bowler, Delivery, User
 from ..schemas import AuditOut, CountItem, OverviewOut, ScreeningSettings
 from ..settings_store import save_screening, screening
-from .deliveries import _flagged
+from .deliveries import flagged
 
 router = APIRouter(tags=["settings and admin"])
 
@@ -33,19 +33,21 @@ def put_screening(body: ScreeningSettings, db: DB, admin: AdminUser):
 @router.get("/admin/overview", response_model=OverviewOut)
 def overview(db: DB, admin: AdminUser):
     count = lambda *w: db.scalar(select(func.count()).select_from(Delivery).where(*w)) or 0  # noqa: E731
+    p = screening(db)
+    open_ = Delivery.reviewed_at.is_(None)
     return OverviewOut(
         deliveries=count(),
-        to_review=count(and_(_flagged, Delivery.reviewed_at.is_(None))),
+        to_review=count(flagged(p)),
         reviewed=count(Delivery.reviewed_at.is_not(None)),
         bowlers=db.scalar(select(func.count()).select_from(Bowler)) or 0,
         bowlers_without_consent=db.scalar(select(func.count()).select_from(Bowler).where(Bowler.consent.is_(False))) or 0,
         coaches_active=db.scalar(select(func.count()).select_from(User).where(User.role == "coach", User.status == "active")) or 0,
         coaches_pending=db.scalar(select(func.count()).select_from(User).where(User.status == "pending")) or 0,
         check_reasons=[
-            CountItem(label="AH confidence below threshold", count=count(Delivery.ah_score < Delivery.min_score)),
-            CountItem(label="BR confidence below threshold", count=count(Delivery.br_score < Delivery.min_score)),
+            CountItem(label="AH confidence below threshold", count=count(open_, Delivery.ah_score < p.min_score)),
+            CountItem(label="BR confidence below threshold", count=count(open_, Delivery.br_score < p.min_score)),
             CountItem(label="Pose models disagree on a frame",
-                      count=count((Delivery.ah_spread > Delivery.max_spread) | (Delivery.br_spread > Delivery.max_spread))),
+                      count=count(open_, (Delivery.ah_spread > p.max_spread) | (Delivery.br_spread > p.max_spread))),
             CountItem(label="Corrected by the coach",
                       count=count(Delivery.corrected_ah.is_not(None) | Delivery.corrected_br.is_not(None))),
         ],

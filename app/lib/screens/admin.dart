@@ -897,7 +897,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
         Text('$maxSpread', style: const TextStyle(fontFamily: 'monospace', fontSize: 16)),
         IconButton(
             tooltip: 'One frame more',
-            onPressed: maxSpread < 6 ? () => setState(() => maxSpread++) : null,
+            onPressed: maxSpread < 10 ? () => setState(() => maxSpread++) : null,
             icon: const Icon(Icons.add_circle_outline)),
       ]),
       const SizedBox(height: 12),

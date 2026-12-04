@@ -13,7 +13,7 @@ from .. import audit, media
 from ..config import get_settings
 from ..deps import DB, AdminUser, CurrentUser
 from ..models import Bowler, Delivery, NetSession, User
-from ..schemas import CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, ReviewIn
+from ..schemas import CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, ReviewIn, ScreeningSettings
 from ..settings_store import screening
 
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
@@ -29,7 +29,7 @@ def _ms(d: datetime | None) -> int | None:
     return int(d.timestamp() * 1000)
 
 
-def summary(d: Delivery, full: bool = False):
+def summary(d: Delivery, full: bool = False, policy: ScreeningSettings | None = None):
     data = dict(
         id=d.id, coach_id=d.coach_id, coach_name=d.coach.name if d.coach else "", bowler_id=d.bowler_id,
         bowler=d.bowler.alias if d.bowler else "", session_id=d.session_id, created_at=_ms(d.recorded_at),
@@ -40,7 +40,7 @@ def summary(d: Delivery, full: bool = False):
         corrected_br=d.label_br if d.label_br is not None else d.corrected_br,
         ah_score=d.ah_score, br_score=d.br_score, ah_spread=d.ah_spread, br_spread=d.br_spread,
         min_score=d.min_score, max_spread=d.max_spread, pass2_model=d.pass2_model, pass2_accelerator=d.accelerator,
-        pass1_ms=d.pass1_ms, pass2_ms=d.pass2_ms, frames_uploaded=d.frames_uploaded, needs_check=d.needs_check,
+        pass1_ms=d.pass1_ms, pass2_ms=d.pass2_ms, frames_uploaded=d.frames_uploaded, needs_check=judge(d, policy),
         bin=d.bin, reviewed_at=_ms(d.reviewed_at), reviewed_by=d.reviewer.name if d.reviewer else None,
     )
     if full:
@@ -63,8 +63,19 @@ def _need(d: Delivery | None) -> Delivery:
     return d
 
 
-_flagged = or_(Delivery.ah_score < Delivery.min_score, Delivery.br_score < Delivery.min_score,
-               Delivery.ah_spread > Delivery.max_spread, Delivery.br_spread > Delivery.max_spread)
+def flagged(policy: ScreeningSettings):
+    """Unreviewed deliveries are judged with today's screening settings, not the ones stored when they were
+    uploaded, so a threshold change reaches old uploads too (revamp Decision 7). The stored values stay for audit."""
+    return and_(Delivery.reviewed_at.is_(None),
+                or_(Delivery.ah_score < policy.min_score, Delivery.br_score < policy.min_score,
+                    Delivery.ah_spread > policy.max_spread, Delivery.br_spread > policy.max_spread))
+
+
+def judge(d: Delivery, policy: ScreeningSettings | None) -> bool:
+    if policy is None or d.reviewed_at is not None:
+        return d.needs_check
+    return (d.ah_score < policy.min_score or d.br_score < policy.min_score
+            or d.ah_spread > policy.max_spread or d.br_spread > policy.max_spread)
 
 
 @router.get("", response_model=list[DeliverySummary])
@@ -87,7 +98,7 @@ def list_deliveries(
     if session_id:
         q = q.where(Delivery.session_id == session_id)
     if review == "flagged":
-        q = q.where(and_(_flagged, Delivery.reviewed_at.is_(None)))
+        q = q.where(flagged(screening(db)))
     elif review == "unreviewed":
         q = q.where(Delivery.reviewed_at.is_(None))
     elif review == "reviewed":
@@ -95,12 +106,13 @@ def list_deliveries(
     if before is not None:
         q = q.where(Delivery.recorded_at < datetime.fromtimestamp(before / 1000, UTC))
     q = q.order_by(Delivery.recorded_at.desc()).limit(limit)
-    return [summary(d) for d in db.scalars(q).unique()]
+    policy = screening(db)
+    return [summary(d, policy=policy) for d in db.scalars(q).unique()]
 
 
 @router.get("/{delivery_id}", response_model=DeliveryOut)
 def get_delivery(db: DB, user: CurrentUser, delivery_id: ClientId):
-    return summary(_need(_get(db, delivery_id, user, write=False)), full=True)
+    return summary(_need(_get(db, delivery_id, user, write=False)), full=True, policy=screening(db))
 
 
 @router.put("/{delivery_id}", response_model=DeliverySummary)
@@ -144,7 +156,7 @@ def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: Clien
         for k, v in values.items():
             setattr(d, k, v)
     db.commit()
-    return summary(_need(_get(db, delivery_id, user, write=False)))
+    return summary(_need(_get(db, delivery_id, user, write=False)), policy=screening(db))
 
 
 @router.put("/{delivery_id}/frames", response_model=DeliverySummary)
@@ -165,7 +177,7 @@ async def put_frames(request: Request, db: DB, user: CurrentUser, delivery_id: C
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
     d.frames_uploaded = n
     db.commit()
-    return summary(d)
+    return summary(d, policy=screening(db))
 
 
 @router.get("/{delivery_id}/frames/{name}")
@@ -186,7 +198,7 @@ def correct(body: CorrectionIn, db: DB, user: CurrentUser, delivery_id: ClientId
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Frame is outside the delivery window.")
     d.corrected_ah, d.corrected_br = body.corrected_ah, body.corrected_br
     db.commit()
-    return summary(d)
+    return summary(d, policy=screening(db))
 
 
 @router.post("/{delivery_id}/review", response_model=DeliverySummary)
@@ -201,7 +213,7 @@ def review(body: ReviewIn, db: DB, admin: AdminUser, delivery_id: ClientId):
     audit.record(db, admin, "delivery.review", "delivery", d.id, ah=body.ah, br=body.br, bin=body.bin)
     db.commit()
     db.refresh(d)
-    return summary(d)
+    return summary(d, policy=screening(db))
 
 
 @router.delete("/{delivery_id}", status_code=status.HTTP_204_NO_CONTENT)

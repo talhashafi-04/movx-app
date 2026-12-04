@@ -201,7 +201,7 @@ class CorrectionIn(Camel):
 
 class ScreeningSettings(Camel):
     min_score: float = Field(default=0.5, ge=0.05, le=0.99)
-    max_spread: int = Field(default=2, ge=0, le=20)
+    max_spread: int = Field(default=4, ge=0, le=20)  # set from the 26 held-out clips (revamp v1.12)
     pass2_model: str = Field(default="yolo26x-pose_int8w.tflite", max_length=120)
 
 

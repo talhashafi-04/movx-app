@@ -23,6 +23,13 @@ class Rejected(val reason: String, val fix: String, val detail: String? = null) 
 
 class Cancelled : Exception("cancelled")
 
+/** Writes to a temp file, flushes it to disk, then renames it over [f], so a kill never leaves half a file (NFR-R4). */
+fun writeAtomic(f: File, text: String) {
+    val tmp = File(f.parentFile, f.name + ".tmp")
+    FileOutputStream(tmp).use { it.write(text.toByteArray()); it.fd.sync() }
+    if (!tmp.renameTo(f)) { f.delete(); check(tmp.renameTo(f)) { "can't save ${f.name}" } }
+}
+
 /**
  * The V1 two-pass pipeline, all on the phone:
  *  pass 1: small pose model on every frame -> bowler -> TCN -> rough AH/BR
@@ -39,7 +46,9 @@ class Analyzer(
     private val env by lazy { Environment.create(context) }
     private val tcn by lazy { context.assets.open("models/tcn.bin").use { Tcn.load(it) } }
 
-    fun analyze(uri: Uri, outDir: File): JSONObject {
+    /** [meta] (coach, bowler, session, thresholds, app version) is written into result.json with the
+     *  measurement, so a delivery is never saved without its owner (A3). */
+    fun analyze(uri: Uri, outDir: File, meta: Map<String, Any?> = emptyMap()): JSONObject {
         val r = MediaMetadataRetriever()
         val rotation: Int
         val durationMs: Long
@@ -162,7 +171,8 @@ class Analyzer(
             .put("pass1Accelerator", pass1Acc).put("pass2Accelerator", pass2Acc)
             .put("pass1Ms", t1 - t0).put("pass2Ms", t2 - t1).put("tcnMs", t3 - t2)
             .put("keypoints", kp)
-        File(outDir, "result.json").writeText(res.toString())
+        for ((k, v) in meta) if (!res.has(k)) res.put(k, v ?: JSONObject.NULL)
+        writeAtomic(File(outDir, "result.json"), res.toString())
         return res
     }
 

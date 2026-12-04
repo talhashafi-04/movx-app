@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart';
 import 'api.dart';
 import 'backend.dart';
 import 'backend_native.dart' if (dart.library.js_interop) 'backend_web.dart';
+import 'ids.dart';
 import 'local_db.dart';
 import 'local_db_native.dart' if (dart.library.js_interop) 'local_db_web.dart';
 import 'store.dart';
@@ -61,9 +62,12 @@ class Analysis {
   String? get bin => json['bin'] as String?;
   bool get reviewed => json['reviewedAt'] != null;
 
-  /// The thresholds this result was judged with (FR-M5-03). Older results use today's settings.
-  double get minScore => (json['minScore'] as num?)?.toDouble() ?? Store.instance.settings.minScore;
-  int get maxSpread => json['maxSpread'] as int? ?? Store.instance.settings.maxSpread;
+  /// The thresholds this result is judged with. An unreviewed delivery uses today's settings, so a threshold
+  /// change reaches old results too (revamp Decision 7); a reviewed one keeps those it was saved with.
+  /// The values stored at analysis time (json minScore / maxSpread) stay for the audit trail (FR-M5-03).
+  double get minScore =>
+      (reviewed ? (json['minScore'] as num?)?.toDouble() : null) ?? Store.instance.settings.minScore;
+  int get maxSpread => (reviewed ? json['maxSpread'] as int? : null) ?? Store.instance.settings.maxSpread;
 
   /// FR12: an event is "Check" when the ensemble is unsure or its 5 models disagree by more than [maxSpread] frames.
   bool get ahConfident => ahScore >= minScore && ahSpread <= maxSpread;
@@ -147,7 +151,12 @@ class Pipeline extends ChangeNotifier {
   Future<String?> recordVideo() => backend.recordVideo();
   Future<void> cancel() => backend.cancel();
 
-  Future<void> analyze(String uri, {String pass2Model = 'yolo26x-pose_int8w.tflite'}) async {
+  Map<String, Object?> _meta = const {};
+
+  /// Starts a run. [meta] goes into result.json with the measurement (A3): coach, bowler, session,
+  /// the thresholds it is judged with (FR-M5-03) and the app version.
+  Future<void> analyze(String uri, {String pass2Model = 'yolo26x-pose_int8w.tflite', Map<String, Object?> meta = const {}}) async {
+    _meta = {...meta, 'appVersion': appVersion};
     state = RunState.running;
     stage = 'Starting';
     fraction = 0;
@@ -156,7 +165,7 @@ class Pipeline extends ChangeNotifier {
     detail = null;
     started = DateTime.now();
     notifyListeners();
-    runId = await backend.analyze(uri, pass2Model);
+    runId = await backend.analyze(uri, pass2Model, id: uuidV7(), meta: _meta);
   }
 
   void _onEvent(String method, Map<String, dynamic> a) {
@@ -179,6 +188,26 @@ class Pipeline extends ChangeNotifier {
         state = RunState.cancelled;
     }
     notifyListeners();
+  }
+
+  /// The finished run's result. The phone wrote [meta] with it; the web dev server can't, so it is added here.
+  Future<Analysis?> finished() async {
+    final a = runId == null ? null : await load(runId!);
+    if (a == null) return null;
+    final missing = {for (final e in _meta.entries) if (!a.json.containsKey(e.key)) e.key: e.value};
+    if (missing.isNotEmpty) {
+      a.json.addAll(missing);
+      await a.save();
+    } else {
+      await db.putDelivery(a.json);
+    }
+    return a;
+  }
+
+  /// Back to idle once the screen that showed a run has dealt with its outcome.
+  void reset() {
+    state = RunState.idle;
+    runId = null;
   }
 
   Future<Analysis?> load(String id) async {

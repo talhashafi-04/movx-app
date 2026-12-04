@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'api.dart';
 import 'local_db.dart';
@@ -124,7 +125,9 @@ class NetSession {
 /// Screening settings an admin sets on the server (FR-M5-03). Each new result records the values it was judged with.
 class ScreeningSettings {
   double minScore = 0.5;
-  int maxSpread = 2;
+  // 4 frames: on the 26 held-out clips (val + test) through the app pipeline, 92% of events within 1 frame of
+  // the label stay confident, and the gross failures (spread 39 to 87) are still flagged. 2 flagged 23 of 26.
+  int maxSpread = 4;
   String pass2Model = 'yolo26x-pose_int8w.tflite';
 
   Map<String, dynamic> toJson() => {'minScore': minScore, 'maxSpread': maxSpread, 'pass2Model': pass2Model};
@@ -176,6 +179,9 @@ class Store extends ChangeNotifier {
   bool get onPhone => account?.onPhone ?? false;
 
   Future<void> load() async {
+    try {
+      appVersion = (await PackageInfo.fromPlatform()).version;
+    } catch (_) {}
     await _api.load();
     await _db.open();
     _api.onSessionEnded = () {
@@ -404,16 +410,15 @@ class Store extends ChangeNotifier {
   Future<void> removeBowler(Bowler b) async {
     bowlers.removeWhere((x) => x.id == b.id);
     await _saveSquad();
+    // Removing a bowler is how consent is withdrawn, so their deliveries and frames go from the phone too,
+    // as the server deletes its copies (A6, FR-M10-04).
     final theirs = <String>{b.id};
-    for (final a in await Pipeline.instance.list()) {
+    final p = Pipeline.instance;
+    for (final a in await p.list()) {
       if (a.bowlerId != b.id) continue;
       theirs.add(a.id);
-      a.json
-        ..['bowlerId'] = null
-        ..['bowler'] = null
-        ..['sync'] = null
-        ..['syncError'] = null;
-      await a.save();
+      await p.backend.delete(a.id);
+      await p.db.deleteDelivery(a.id);
     }
     _outbox.removeWhere((o) => theirs.contains(o['id']));
     await _enqueue('deleteBowler', b.id);
@@ -734,4 +739,5 @@ class Store extends ChangeNotifier {
   }
 }
 
-const appVersion = '1.8.0';
+/// The app's version from pubspec, read once at start (NFR-M3). Uploads and results carry it.
+String appVersion = '';
