@@ -8,8 +8,14 @@ void main() {
 
   test('screens and widgets never reach the server, the database or the pipeline backend directly', () {
     final ui = files.where((f) => f.path.contains('/screens/') || f.path.endsWith('widgets.dart'));
-    final banned = RegExp(r"""import '(\.\./)?(api|backend|backend_native|backend_web|local_db|local_db_native|local_db_web)\.dart'""");
-    final bad = [for (final f in ui) if (banned.hasMatch(f.readAsStringSync())) f.path];
+    final banned = RegExp(
+        r"""import '(\.\./|package:movx/)?(api|backend|backend_native|backend_web|local_db|local_db_native|local_db_web)\.dart'""");
+    // ... nor through the Pipeline object's backend or database.
+    final reach = RegExp(r'\.(backend|db)\.');
+    final bad = [
+      for (final f in ui)
+        if (banned.hasMatch(f.readAsStringSync()) || reach.hasMatch(f.readAsStringSync())) f.path
+    ];
     expect(bad, isEmpty);
   });
 

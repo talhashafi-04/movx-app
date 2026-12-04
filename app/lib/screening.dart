@@ -12,22 +12,37 @@ const deliveryTypes = {
 /// "N of M measured deliveries reach the 15° line", because the ICC and ECB judge each delivery on its own
 /// (ECB Reg. 3.7); the median and spread are context only. Only deliveries measured with one pose model count.
 class ScreeningSet {
-  ScreeningSet._(this.all, this.measured, this.model);
+  ScreeningSet._(this.all, this.measured, this.unconfirmed, this.model, this.earlier);
 
   /// A screening needs at least this many measured deliveries.
   static const target = 6;
 
-  final List<Analysis> all, measured;
+  /// Only the latest this many deliveries count, so an old delivery doesn't count forever and a change in
+  /// the action shows up (features review). Older ones stay in the trend.
+  static const window = 12;
+
+  /// [all]: the deliveries in the set; [measured]: those with a trusted extension; [unconfirmed]: measured
+  /// but still Check with no confirmed frames, so left out until someone confirms AH and BR.
+  final List<Analysis> all, measured, unconfirmed;
   final String model;
 
+  /// Deliveries with this model older than the latest [window], not counted.
+  final int earlier;
+
+  /// [deliveries] newest first.
   static ScreeningSet of(List<Analysis> deliveries) {
     final model = deliveries.isEmpty ? '' : deliveries.first.poseModel;
     final same = deliveries.where((a) => a.poseModel == model).toList();
-    return ScreeningSet._(same, same.where((a) => a.measurement?.measured ?? false).toList(), model);
+    final latest = same.take(window).toList();
+    final withValue = latest.where((a) => a.measurement?.measured ?? false).toList();
+    return ScreeningSet._(latest, withValue.where((a) => !a.unconfirmed).toList(),
+        withValue.where((a) => a.unconfirmed).toList(), model, same.length - latest.length);
   }
 
   int get reach => measured.where((a) => a.measurement!.verdict == Verdict.lookCloser).length;
-  int get unmeasured => all.length - measured.length;
+
+  /// Couldn't be measured at all (Can't tell without a value), not counting [unconfirmed].
+  int get unmeasured => all.length - measured.length - unconfirmed.length;
   bool get complete => measured.length >= target;
 
   /// Measured deliveries per tagged type ("Untagged" for the rest).
@@ -54,11 +69,22 @@ class ScreeningSet {
     return v.isEmpty ? null : (v.first, v.last);
   }
 
+  String get _toConfirm =>
+      unconfirmed.length == 1 ? '1 needs its frames confirmed' : '${unconfirmed.length} need their frames confirmed';
+
   /// The bowler-level sentence.
   String get summary {
-    if (measured.isEmpty) return 'No measured deliveries yet.';
+    if (measured.isEmpty) {
+      return unconfirmed.isEmpty
+          ? 'No measured deliveries yet.'
+          : 'No measured deliveries yet; $_toConfirm.';
+    }
     final m = measured.length;
     final s = '$reach of $m measured deliver${m == 1 ? 'y reaches' : 'ies reach'} the 15° screening line';
-    return unmeasured > 0 ? '$s; $unmeasured couldn\'t be measured.' : '$s.';
+    final extra = [
+      if (unconfirmed.isNotEmpty) _toConfirm,
+      if (unmeasured > 0) '$unmeasured couldn\'t be measured',
+    ];
+    return extra.isEmpty ? '$s.' : '$s; ${extra.join(', ')}.';
   }
 }

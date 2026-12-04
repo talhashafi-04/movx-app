@@ -49,6 +49,7 @@ def summary(d: Delivery, full: bool = False, policy: ScreeningSettings | None = 
         fps=d.fps, fps_assumed=d.fps_assumed, capture_fps=d.capture_fps, policy_version=d.policy_version,
         app_version=d.app_version or "", measurement=d.measurement.data if d.measurement else None,
         delivery_type=d.delivery_type, frames_deleted=d.frames_deleted_at is not None, version=d.version or 1,
+        updated_at=_ms(d.updated_at),
     )
     if full:
         return DeliveryOut(keypoints=d.window_keypoints, **data)

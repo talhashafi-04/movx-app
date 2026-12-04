@@ -80,6 +80,16 @@ class Bowler {
     return consent && since != null && DateTime.now().difference(since).inDays >= 365;
   }
 
+  /// Consent is recorded and not overdue for its yearly review: only then can new deliveries be recorded.
+  bool get canRecord => consent && !consentReviewDue;
+
+  /// Why [canRecord] is false, for the line under a disabled Record button.
+  String? get recordBlock => !consent
+      ? 'Record consent (Edit) before recording this bowler.'
+      : consentReviewDue
+          ? 'Review consent with the bowler (Edit) before recording again; it is reviewed once a year.'
+          : null;
+
   String get armLabel => arm == Arm.right ? 'Right-arm' : 'Left-arm';
   String get styleLabel => style == Style.pace ? 'pace' : 'spin';
   String get initials {
@@ -179,12 +189,15 @@ class ScreeningSettings {
   double maxJump = 30;
   int bandFrames = 1;
 
+  /// A band wider than this many degrees is too uncertain to call: the verdict is Can't tell (FR-M5-06).
+  double maxBand = 10;
+
   /// Visual-only mode (mid report 9.1 fallback): coaches see frames and the angle curve, no number.
   bool visualOnly = false;
 
   /// Delivery-window frames are deleted this many days after recording; keypoints and the measurement stay
-  /// (FR-M10-05). 0 keeps them.
-  int frameDays = 0;
+  /// (FR-M10-05). 0 keeps them. A year by default, to match the yearly consent review.
+  int frameDays = 365;
 
   Map<String, dynamic> toJson() => {
         'version': version,
@@ -197,6 +210,7 @@ class ScreeningSettings {
         'minSpan': minSpan,
         'maxJump': maxJump,
         'bandFrames': bandFrames,
+        'maxBand': maxBand,
         'visualOnly': visualOnly,
         'frameDays': frameDays,
       };
@@ -219,6 +233,7 @@ class ScreeningSettings {
     minSpan = n('minSpan')?.toInt() ?? minSpan;
     maxJump = n('maxJump')?.toDouble() ?? maxJump;
     bandFrames = n('bandFrames')?.toInt() ?? bandFrames;
+    maxBand = n('maxBand')?.toDouble() ?? maxBand;
     frameDays = n('frameDays')?.toInt() ?? frameDays;
     visualOnly = j['visualOnly'] as bool? ?? visualOnly;
   }

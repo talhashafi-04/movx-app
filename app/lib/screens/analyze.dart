@@ -34,7 +34,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       await _pick();
       if (bowler == null || !mounted) return false;
     }
-    return !_leftArm(bowler);
+    return !_blocked(bowler);
   }
 
   Future<void> _go(Future<String?> Function() source) async {
@@ -49,7 +49,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
   /// Several clips of the same bowler, analysed one after another (F5). They wait in the queue card.
   Future<void> _batch() async {
     if (!await _ready()) return;
-    final uris = await Pipeline.instance.backend.pickVideos();
+    final uris = await Pipeline.instance.pickVideos();
     if (uris.isEmpty || !mounted) return;
     for (final u in uris) {
       AnalysisQueue.instance.add(u, bowlerId: bowler?.id, sessionId: store.openSession?.id, label: bowler?.alias ?? '');
@@ -73,7 +73,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
         ])));
     Map<String, dynamic> c;
     try {
-      c = await Pipeline.instance.backend.quickCheck(uri);
+      c = await Pipeline.instance.quickCheck(uri);
     } catch (_) {
       c = {'ok': true};
     }
@@ -104,6 +104,9 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
 
   /// The pipeline measures the right arm only, so a left-arm bowler would get the wrong arm's number (A2).
   static bool _leftArm(Bowler? b) => b?.arm == Arm.left;
+
+  /// Left-arm (not measurable yet), or consent missing or overdue for its yearly review.
+  static bool _blocked(Bowler? b) => _leftArm(b) || (b != null && !b.canRecord);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -151,6 +154,15 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
             ),
           ]),
         ),
+      if (b != null && b.recordBlock != null)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Icon(Icons.block, size: 16, color: C.ochre),
+            const SizedBox(width: 6),
+            Expanded(child: Text(b.recordBlock!, style: const TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4))),
+          ]),
+        ),
       const SizedBox(height: 8),
       Row(children: [
         const Icon(Icons.event_note_outlined, size: 16, color: C.ink500),
@@ -170,12 +182,12 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       const _Check(Icons.speed, '240 fps', 'Recorded in the app or the phone\'s slow-motion mode. Import the original file, not a WhatsApp copy'),
       const _Check(Icons.back_hand_outlined, 'Right-arm bowlers', 'Left-arm actions are not supported yet'),
       const SizedBox(height: 20),
-      FilledButton.icon(onPressed: _leftArm(b) ? null : () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
+      FilledButton.icon(onPressed: _blocked(b) ? null : () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),
       const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: _leftArm(b) ? null : () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
+      OutlinedButton.icon(onPressed: _blocked(b) ? null : () => _go(p.pickVideo), icon: const Icon(Icons.video_library_outlined), label: const Text('Import from gallery')),
       if (!kIsWeb)
         TextButton.icon(
-            onPressed: _leftArm(b) ? null : _batch, icon: const Icon(Icons.library_add_outlined, size: 18), label: const Text('Import several clips')),
+            onPressed: _blocked(b) ? null : _batch, icon: const Icon(Icons.library_add_outlined, size: 18), label: const Text('Import several clips')),
       const QueueCard(),
       const SizedBox(height: 4),
       TextButton.icon(
@@ -302,7 +314,7 @@ class _GuidePainter extends CustomPainter {
     final y = s.height * 0.35;
     canvas.drawLine(Offset(24, y), Offset(s.width - 24, y), line);
     final tp = TextPainter(
-        text: const TextSpan(text: 'run-up  →  crease', style: TextStyle(color: C.paper100, fontSize: 11)),
+        text: const TextSpan(text: 'run-up to crease', style: TextStyle(color: C.paper100, fontSize: 11)),
         textDirection: TextDirection.ltr)
       ..layout();
     tp.paint(canvas, Offset(24, y - 18));

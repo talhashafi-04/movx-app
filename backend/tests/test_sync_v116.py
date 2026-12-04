@@ -108,3 +108,31 @@ def test_minimum_app_version_answers_426(client, admin, coach, monkeypatch):
         assert c.get(f"{V}/bowlers", headers={**h, "X-Movx-App": "1.17.2"}).status_code == 200
         assert c.get("/healthz").status_code == 200
     config.get_settings.cache_clear()
+
+
+def test_deletions_reach_delta_pulls(client, admin, coach):
+    h = auth(coach["accessToken"])
+    bid = bowler(client, coach["accessToken"])
+    client.put(f"{V}/deliveries/d1", json=delivery_body(bid), headers=h)
+    client.put(f"{V}/sessions/s1", json={"startedAt": "2026-12-04T10:00:00Z"}, headers=h)
+    mark = int(time.time() * 1000) - 1
+    client.delete(f"{V}/bowlers/{bid}", headers=h)
+    client.delete(f"{V}/sessions/s1", headers=h)
+    gone = {(r["table"], r["id"]) for r in client.get(f"{V}/deleted?updatedSince={mark}", headers=h).json()}
+    assert gone == {("bowlers", bid), ("deliveries", "d1"), ("sessions", "s1")}
+    other = make_coach(client, admin, "o2@example.com", "O2")
+    assert client.get(f"{V}/deleted", headers=auth(other["accessToken"])).json() == []
+
+
+def test_coach_change_after_review_needs_the_new_version(client, admin, coach):
+    """Architecture review 1: a review bumps the version; a stale correction gets 409, a fresh one works."""
+    h, ha = auth(coach["accessToken"]), auth(admin["accessToken"])
+    bid = bowler(client, coach["accessToken"])
+    v = client.put(f"{V}/deliveries/d1", json=delivery_body(bid), headers=h).json()["version"]
+    reviewed = client.post(f"{V}/deliveries/d1/review", json={"ah": 273, "br": 277, "bin": "clean"}, headers=ha).json()
+    assert reviewed["version"] == v + 1
+    assert client.get(f"{V}/deliveries", headers=h).json()[0]["version"] == v + 1  # the phone's merge reads this
+    r = client.put(f"{V}/deliveries/d1", json=delivery_body(bid, deliveryType="Yorker"), headers={**h, "If-Match": str(v)})
+    assert r.status_code == 409
+    r = client.put(f"{V}/deliveries/d1", json=delivery_body(bid, deliveryType="Yorker"), headers={**h, "If-Match": str(v + 1)})
+    assert r.status_code == 200 and r.json()["deliveryType"] == "Yorker"

@@ -240,6 +240,7 @@ class DeliverySummary(Camel):
     delivery_type: str | None = None
     frames_deleted: bool = False
     version: int = 1
+    updated_at: int | None = None  # ms, the watermark for ?updatedSince= pulls
 
 
 class DeliveryOut(DeliverySummary):
@@ -273,10 +274,12 @@ class ScreeningSettings(Camel):
     min_span: int = Field(default=12, ge=1, le=40)
     max_jump: float = Field(default=30, ge=5, le=90)
     band_frames: int = Field(default=1, ge=0, le=5)
+    # 1.17: a wider error band than this (degrees) is Can't tell, too uncertain (FR-M5-06).
+    max_band: float = Field(default=10, ge=1, le=45)
     visual_only: bool = False
     # 1.15: delivery-window frames are deleted this many days after recording; keypoints and the measurement
-    # stay (FR-M10-05). 0 keeps them.
-    frame_days: int = Field(default=0, ge=0, le=3650)
+    # stay (FR-M10-05). 0 keeps them. 1.17: a year by default, matching the yearly consent review.
+    frame_days: int = Field(default=365, ge=0, le=3650)
 
 
 class CountItem(Camel):

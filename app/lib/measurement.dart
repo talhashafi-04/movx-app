@@ -13,8 +13,8 @@ enum Verdict {
   /// The band reaches or crosses the line: worth a closer look, and a lab test if it repeats.
   lookCloser('Look closer', 'The error band reaches the 15° screening line.'),
 
-  /// The arm couldn't be measured on this clip.
-  cantTell("Can't tell", "The bowling arm couldn't be measured on this clip.");
+  /// The arm couldn't be measured on this clip, or the error band is too wide to call.
+  cantTell("Can't tell", "The bowling arm couldn't be measured on this clip, or the estimate is too uncertain.");
 
   const Verdict(this.label, this.meaning);
   final String label, meaning;
@@ -29,7 +29,7 @@ class Measurement {
   static const method2d = '2d';
 
   /// Bump when the measurement code changes, so stored measurements are recomputed.
-  static const algorithm = 'elbow-2d-2';
+  static const algorithm = 'elbow-2d-3'; // 3: band wider than maxBand -> Can't tell
 
   String get deliveryId => json['deliveryId'] as String;
   int get ah => json['ah'] as int;
@@ -54,8 +54,14 @@ class Measurement {
     return '$v (${bandLo!.toStringAsFixed(1)} to ${bandHi!.toStringAsFixed(1)})';
   }
 
-  /// Still matches the delivery: same frames and the current algorithm.
-  bool fits(Analysis a) => ah == a.ah && br == a.br && json['algorithm'] == algorithm;
+  /// Still matches the delivery: same frames, the current algorithm and, on this phone's own deliveries, the
+  /// current policy, since bandFrames, maxJump and maxBand set the band and verdict (architecture review).
+  /// A server copy without keypoints can't be measured again here, so it keeps the server's measurement.
+  bool fits(Analysis a) =>
+      ah == a.ah &&
+      br == a.br &&
+      json['algorithm'] == algorithm &&
+      (a.remote || json['policyVersion'] == Store.instance.settings.version);
 
   /// Measures [a] (which must carry its keypoints) at its current AH and BR, or at [ah] and [br] while the
   /// coach is still nudging them.
@@ -79,7 +85,10 @@ class Measurement {
         }
       }
     }
-    final verdict = !x.measured
+    // FR-M5-06: a band wider than the policy allows is too uncertain to call either way.
+    final width = x.measured ? hi! - lo! : 0.0;
+    final tooWide = width > p.maxBand;
+    final verdict = !x.measured || tooWide
         ? Verdict.cantTell
         : hi! < Elbow.reference
             ? Verdict.clear
@@ -98,7 +107,11 @@ class Measurement {
       'thetaMin': x.thetaMin,
       'tMin': x.tMin,
       'jump': x.jump,
-      'problem': x.problem,
+      'problem': x.problem ??
+          (tooWide
+              ? 'Too uncertain: moving AH or BR by ${p.bandFrames} frame${p.bandFrames == 1 ? '' : 's'} changes the '
+                  'extension by ${width.toStringAsFixed(1)}°, more than ${p.maxBand.toStringAsFixed(0)}°.'
+              : null),
       'verdict': verdict.name,
       'poseModel': a.json['pass2Model'] ?? '',
       'poseModelSha': models?[a.json['pass2Model']],
@@ -126,6 +139,8 @@ class MeasurementService {
         a.json['measurement'] = m;
       } else if (!a.remote) {
         await refresh(a);
+        // An uploaded delivery measured again (new policy or algorithm): the server copy follows.
+        if (m != null && a.json['sync'] == 'uploaded') await Store.instance.outbox.enqueue('correction', a.id, flush: false);
       }
     }
   }

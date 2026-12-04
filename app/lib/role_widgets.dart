@@ -10,13 +10,22 @@ class BowlerAvatar extends StatelessWidget {
   final Bowler b;
   final double size;
   @override
-  Widget build(BuildContext context) => Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
-        child: Text(b.initials, style: TextStyle(fontSize: size * 0.34, fontWeight: FontWeight.w700, color: C.ink900)),
-      );
+  Widget build(BuildContext context) {
+    // The circle grows with the text size (up to 1.6x), and the initials always fit inside it.
+    final s = size * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6);
+    return Container(
+      width: s,
+      height: s,
+      alignment: Alignment.center,
+      padding: EdgeInsets.all(s * 0.12),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: C.paper100, border: Border.all(color: C.paper300)),
+      child: FittedBox(
+        child: Text(b.initials,
+            textScaler: TextScaler.noScaling,
+            style: TextStyle(fontSize: s * 0.34, fontWeight: FontWeight.w700, color: C.ink900)),
+      ),
+    );
+  }
 }
 
 /// Consent shown by icon and word, not colour alone (NFR-U3).
@@ -80,7 +89,8 @@ class RoleHeader extends StatelessWidget {
       );
 }
 
-/// Pick a bowler from the squad. Bowlers without consent are shown but can't be picked when [needConsent].
+/// Pick a bowler from the squad. Bowlers without current consent (missing, or due for its yearly review) are
+/// shown but can't be picked when [needConsent].
 Future<Bowler?> pickBowler(BuildContext context, {bool needConsent = false, String? current}) {
   final s = Store.instance;
   return showModalBottomSheet<Bowler>(
@@ -103,11 +113,12 @@ Future<Bowler?> pickBowler(BuildContext context, {bool needConsent = false, Stri
               contentPadding: EdgeInsets.zero,
               leading: BowlerAvatar(b, size: 36),
               title: Text(b.alias, style: const TextStyle(color: C.ink900)),
-              subtitle: needConsent && !b.consent
-                  ? const Text('Record consent in their profile first', style: TextStyle(fontSize: 12, color: C.ochre))
+              subtitle: needConsent && !b.canRecord
+                  ? Text(b.consent ? 'Consent is due for its yearly review (Edit in their profile)' : 'Record consent in their profile first',
+                      style: const TextStyle(fontSize: 12, color: C.ochre))
                   : Text('${b.armLabel} ${b.styleLabel}', style: const TextStyle(fontSize: 12, color: C.ink500)),
               trailing: b.id == current ? const Icon(Icons.check, color: C.ink900) : null,
-              enabled: !needConsent || b.consent,
+              enabled: !needConsent || b.canRecord,
               onTap: () => Navigator.pop(c, b),
             ),
         ]),

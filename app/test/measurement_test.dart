@@ -29,7 +29,7 @@ Analysis withAngles(List<double> theta, {required int ah, required int br}) => A
     });
 
 void main() {
-  final policy = ScreeningSettings();
+  final policy = ScreeningSettings()..maxBand = 15;
 
   test('measurement: value, error band from AH and BR one frame off, verdict', () {
     // Minimum 158 at frame 4, release 170 at frame 7 -> 12. The band moves BR to 6 (166) or 8 (178).
@@ -43,6 +43,14 @@ void main() {
     expect(m.json['poseModelSha'], 'abc');
     expect(m.json['algorithm'], Measurement.algorithm);
     expect(m.fits(a), isTrue);
+  });
+
+  test('FR-M5-06: a band wider than maxBand is cant tell, too uncertain', () {
+    final a = withAngles([175, 165, 160, 158, 161, 166, 170, 178, 179], ah: 2, br: 7);
+    final m = Measurement.of(a, policy: ScreeningSettings()..maxBand = 10); // the band is 12 wide
+    expect(m.value, closeTo(12, 1e-6));
+    expect(m.verdict, Verdict.cantTell);
+    expect(m.problem, contains('Too uncertain'));
   });
 
   test('a band wholly below 15 is clear; an unmeasurable arm is cant tell', () {

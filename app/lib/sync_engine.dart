@@ -4,7 +4,9 @@ import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 
 import 'api.dart';
+import 'deliveries.dart';
 import 'local_db.dart';
+import 'measurement.dart';
 import 'pipeline.dart';
 import 'store.dart';
 
@@ -18,6 +20,10 @@ abstract class SyncCommand {
 
   /// A command the server refused for good (e.g. no consent) can leave its reason on the delivery.
   Future<void> refused(String message) async {}
+
+  /// Another device changed the row first (409). Return null once the change went through anyway, or the
+  /// message to show when it is dropped and the server copy wins (the next pull brings it).
+  Future<String?> resolveConflict(Api api, Store store, ApiException e) async => e.message;
 
   static final Map<String, SyncCommand Function(String id)> kinds = {
     'bowler': PutBowler.new,
@@ -89,12 +95,29 @@ class UploadDelivery extends SyncCommand {
     final a = await Pipeline.instance.load(id);
     if (a == null) return;
     final saved = await api.putDelivery(id, deliveryBody(a), ifMatch: a.json['serverVersion'] as int?);
-    await api.putFrames(id, await framesZip(a));
+    // Frames deleted by the retention period: the skeleton and measurement go up without them.
+    if (!a.framesDeleted) await api.putFrames(id, await framesZip(a));
     a.json
       ..['sync'] = 'uploaded'
       ..['syncError'] = null
       ..['serverVersion'] = saved['version'];
     await a.save();
+  }
+
+  /// Bowler, session and delivery type belong to the coach, so after an admin's review (which bumps the
+  /// version) they are sent again once with the server's current version.
+  @override
+  Future<String?> resolveConflict(Api api, Store store, ApiException e) async {
+    final a = await Pipeline.instance.load(id);
+    if (a == null) return null;
+    DeliveryRepository.merge(a, await api.delivery(id));
+    await a.save();
+    try {
+      await send(api, store);
+      return null;
+    } on ApiException catch (again) {
+      return again.message;
+    }
   }
 
   @override
@@ -127,6 +150,26 @@ class PutCorrection extends SyncCommand {
   const PutCorrection(super.id);
   @override
   String get kind => 'correction';
+
+  /// A reviewed delivery keeps the admin's frames; otherwise the coach's correction is sent again once.
+  @override
+  Future<String?> resolveConflict(Api api, Store store, ApiException e) async {
+    final a = await Pipeline.instance.load(id);
+    if (a == null) return null;
+    final r = await api.delivery(id);
+    DeliveryRepository.merge(a, r);
+    await a.save();
+    if (r['reviewedAt'] != null) {
+      await MeasurementService.instance.refresh(a);
+      return 'An admin reviewed this delivery, so their AH and BR frames are kept.';
+    }
+    try {
+      await send(api, store);
+      return null;
+    } on ApiException catch (again) {
+      return again.message;
+    }
+  }
   @override
   Future<void> send(Api api, Store store) async {
     final a = await Pipeline.instance.load(id);
@@ -274,8 +317,23 @@ class SyncEngine {
             return;
           }
           if (e.conflict) {
-            conflicts++;
-            refused = e.message;
+            String? left;
+            try {
+              left = await op.resolveConflict(_api, store, e);
+            } on ApiException catch (e2) {
+              if (e2.offline || e2.status >= 500) {
+                // Try the whole change again later.
+                await store.handleApiError(e2);
+                _retry?.cancel();
+                _retry = Timer(const Duration(minutes: 1), () => unawaited(sync()));
+                return;
+              }
+              left = e2.message;
+            }
+            if (left != null) {
+              conflicts++;
+              refused = left;
+            }
           } else {
             // The server refused this change for good: keep the reason and move on.
             await op.refused(e.message);

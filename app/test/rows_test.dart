@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:movx/measurement.dart';
 import 'package:movx/pipeline.dart';
 import 'package:movx/screens/sessions.dart';
 import 'package:movx/theme.dart';
@@ -12,7 +13,7 @@ Analysis row() => Analysis({
       'source': 'VID_20261204_103000_a_long_file_name_from_the_gallery.mp4',
       'frameCount': 234, 'width': 720, 'height': 1280, 'windowStart': 50, 'windowEnd': 200,
       'ah': 121, 'br': 151, 'ahScore': 0.9, 'brScore': 0.4, 'ahSpread': 1, 'brSpread': 6, 'pass2Model': 'm',
-      'measurement': {'deliveryId': 'd1', 'ah': 121, 'br': 151, 'algorithm': 'elbow-2d-2', 'value': 14.2, 'bandLo': 11.0,
+      'measurement': {'deliveryId': 'd1', 'ah': 121, 'br': 151, 'algorithm': Measurement.algorithm, 'policyVersion': 0, 'value': 14.2, 'bandLo': 11.0,
           'bandHi': 16.1, 'verdict': 'lookCloser'},
     });
 

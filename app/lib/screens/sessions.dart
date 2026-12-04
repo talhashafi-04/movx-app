@@ -26,10 +26,22 @@ class AnalysisRow extends StatelessWidget {
 
   /// Lead with the date instead of the bowler (inside a bowler's own profile).
   final bool dateFirst;
-  Widget _title() => Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? a.source : a.bowler),
-      maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, color: C.ink900));
+  Widget _title() => Text(dateFirst ? dateLabel(a.createdAt) : (a.bowler.isEmpty ? 'No bowler, tap to assign' : a.bowler),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 14, color: !dateFirst && a.bowler.isEmpty ? C.ink500 : C.ink900));
 
-  Widget _sub() => dateFirst ? StatusPill(!a.needsCheck) : Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500));
+  /// The date, plus a small mark only when the frames still need checking. The verdict next to it is the
+  /// one status, so "Check" never sits beside "Clear" (UX check of 1.16).
+  Widget _sub() => Wrap(spacing: 8, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (!dateFirst) Text(dateLabel(a.createdAt), style: const TextStyle(fontSize: 12, color: C.ink500)),
+        if (a.unconfirmed)
+          const Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.flag_outlined, size: 14, color: C.ochre),
+            SizedBox(width: 3),
+            Flexible(child: Text('Frames to check', style: TextStyle(fontSize: 12, color: C.ochre))),
+          ]),
+      ]);
 
   Widget _inline() => Row(children: [
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_title(), const SizedBox(height: 2), _sub()])),

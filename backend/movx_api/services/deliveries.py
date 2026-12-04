@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .. import audit, media
 from ..models import Bowler, Delivery, DeliveryKeypoints, EventMark, Measurement, NetSession, Review, User
 from ..schemas import CorrectionIn, DeliveryIn, MeasurementIn, ReviewIn, ScreeningSettings
-from .rows import bump, check_version, owned
+from .rows import bump, check_version, owned, tombstone
 
 
 def _bad(msg: str):
@@ -155,6 +155,7 @@ def delete(db: Session, user: User, delivery_id: str) -> None:
     d = owned(db, Delivery, delivery_id, user, write=user.role != "admin")
     if d is None:
         return
+    tombstone(db, "deliveries", d)
     db.delete(d)
     audit.record(db, user, "delivery.delete", "delivery", delivery_id)
     db.commit()

@@ -47,6 +47,17 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    # Production runs PostgreSQL 17 with JSONB; tests/test_migrations.py round-trips every revision on it.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: movx
+          POSTGRES_PASSWORD: movx
+          POSTGRES_DB: movx_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U movx" --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: backend
@@ -58,7 +69,12 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
-      - run: python -m pytest -q
+      - name: Tests on SQLite
+        run: python -m pytest -q
+      - name: Tests on PostgreSQL 17
+        run: python -m pytest -q
+        env:
+          MOVX_TEST_DATABASE_URL: postgresql+psycopg://movx:movx@localhost:5432/movx_test
 
   parity:
     # The Python dev server's features, TCN and elbow angle must still produce the committed fixtures that

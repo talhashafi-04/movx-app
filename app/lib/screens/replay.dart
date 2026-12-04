@@ -65,7 +65,7 @@ class _ReplayScreenState extends State<ReplayScreen> {
     if (!mounted) return;
     final from = math.max(a.windowStart, frame - 8), to = math.min(a.windowEnd, frame + 30);
     for (var f = from; f <= to; f++) {
-      if (_warmed.add(f)) precacheImage(ResizeImage(a.frameImage(f), width: _decodeWidth, policy: ResizeImagePolicy.fit), context);
+      if (!a.framesDeleted && _warmed.add(f)) precacheImage(ResizeImage(a.frameImage(f), width: _decodeWidth, policy: ResizeImagePolicy.fit), context);
     }
     _warmed.removeWhere((f) => f < from || f > to);
   }

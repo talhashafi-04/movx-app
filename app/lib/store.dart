@@ -35,6 +35,7 @@ class Store extends ChangeNotifier {
   /// Changes waiting for the team server, and sending them (A15).
   late final SyncEngine outbox = SyncEngine(this);
   late final SquadRepository squad = SquadRepository(this, _api);
+  late final DeliveryRepository deliveryRepo = DeliveryRepository(this, _api);
   bool get syncing => outbox.syncing;
   String? syncProblem;
   DateTime? lastSync;
@@ -208,6 +209,7 @@ class Store extends ChangeNotifier {
     if (!onPhone) await _api.logout();
     account = null;
     squad.reset();
+    deliveryRepo.reset();
     signedOutReason = reason;
     await _db.putDoc('account', null);
     notifyListeners();
@@ -239,6 +241,7 @@ class Store extends ChangeNotifier {
       await _db.putDoc('settings', settings.toJson());
       if (account!.role == Role.coach) await outbox.flush();
       await squad.pull(full: true);
+      deliveryRepo.reset(); // the next list load is a full pull too
       lastSync = DateTime.now();
       syncProblem = null;
     } on ApiException catch (e) {
@@ -300,19 +303,27 @@ class Store extends ChangeNotifier {
   /// The server deletes the bowler's deliveries with them; the phone keeps its copies, unlinked and not uploaded.
   Future<void> removeBowler(Bowler b) async {
     bowlers.removeWhere((x) => x.id == b.id);
-    await saveSquad();
     // Removing a bowler is how consent is withdrawn, so their deliveries and frames go from the phone too,
     // as the server deletes its copies (A6, FR-M10-04).
-    final theirs = <String>{b.id};
+    final theirs = await dropDeliveries(bowlerId: b.id);
+    outbox.removeWhere((o) => theirs.contains(o['id']) || o['id'] == b.id);
+    // The squad row and the outbox in one write (A15).
+    await outbox.record('deleteBowler', b.id, (ops) => _db.putSquadRow('bowlers', b.id, null, outbox: ops));
+  }
+
+  /// Deletes deliveries and their frames from this phone only: a bowler's ([bowlerId]) or the given [ids].
+  /// Used when consent is withdrawn here or on another of the coach's phones. Returns the deleted ids.
+  Future<Set<String>> dropDeliveries({String? bowlerId, Set<String> ids = const {}}) async {
+    final gone = <String>{};
     final p = Pipeline.instance;
     for (final a in await p.list()) {
-      if (a.bowlerId != b.id) continue;
-      theirs.add(a.id);
+      if (a.bowlerId != bowlerId && !ids.contains(a.id)) continue;
+      gone.add(a.id);
       await p.backend.delete(a.id);
       await p.db.deleteDelivery(a.id);
     }
-    outbox.removeWhere((o) => theirs.contains(o['id']));
-    await outbox.enqueue('deleteBowler', b.id);
+    if (gone.isNotEmpty) deliveriesChanged();
+    return gone;
   }
 
   Future<NetSession> startSession({required String location, required String camera}) async {
@@ -380,7 +391,7 @@ class Store extends ChangeNotifier {
   }
 
   /// This coach's deliveries, from the phone and the server (DeliveryRepository).
-  Future<List<Analysis>> deliveries() => DeliveryRepository(this, _api).coachDeliveries();
+  Future<List<Analysis>> deliveries() => deliveryRepo.coachDeliveries();
 
   // ---- team data for the admin views (A11): one interface, a phone and a server implementation
 

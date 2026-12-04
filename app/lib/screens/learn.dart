@@ -24,9 +24,9 @@ class LearnScreen extends StatelessWidget {
         SectionHeading('What movx measures', eyebrow: 'About'),
         SizedBox(height: 8),
         Text(
-            'movx finds two moments in the delivery: Arm Horizontal (AH), when the bowling upper arm is level, and Ball Release (BR). '
-            'It scans the whole clip with a small pose model, then measures about 150 frames around the delivery with a larger one, '
-            'and a temporal model trained on labelled 240 fps deliveries picks the AH and BR frames. Elbow extension is the elbow angle at BR minus its smallest value between AH and BR, from the 2D pose.',
+            'movx finds two moments in each delivery: when the bowling arm is level with the shoulder (AH) and when the ball '
+            'is released (BR). It measures how much the elbow straightens between them; a 2D estimate above 15° is worth a '
+            'closer look, not a ruling.',
             style: TextStyle(color: C.ink700, height: 1.5)),
       ]));
 }
@@ -39,7 +39,11 @@ class _Item extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: C.paper200))),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 32, child: Text(n, style: const TextStyle(fontFamily: 'monospace', color: C.leather700))),
+          // Grows with the text size, so "01" never runs into the title at 2x (UX check of 1.16).
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Text(n, style: const TextStyle(fontFamily: 'monospace', color: C.leather700)),
+          ),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(title, style: const TextStyle(fontWeight: FontWeight.w600, color: C.ink900)),

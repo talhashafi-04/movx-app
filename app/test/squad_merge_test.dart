@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:movx/deliveries.dart';
 import 'package:movx/models.dart';
+import 'package:movx/pipeline.dart';
 import 'package:movx/squad_repository.dart';
 
 Bowler b(String id, String alias, [int? v]) => Bowler(id: id, alias: alias)..version = v;
@@ -24,5 +26,15 @@ void main() {
     expect(b('1', 'a').toJson().containsKey('version'), isFalse);
     final s = NetSession(id: 's', startedAt: DateTime(2026))..version = 3;
     expect(NetSession.fromJson(s.toJson()).version, 3);
+  });
+
+  test('architecture review 1: the delivery merge takes the server version, and the admin frames once reviewed', () {
+    final a = Analysis({'id': 'd', 'ah': 10, 'br': 20, 'serverVersion': 1, 'correctedAh': 11});
+    expect(DeliveryRepository.merge(a, {'id': 'd', 'version': 2, 'framesUploaded': 0}), isTrue);
+    expect(a.json['serverVersion'], 2);
+    expect(a.json['correctedAh'], 11); // not reviewed: the coach's correction stays
+    DeliveryRepository.merge(a, {'id': 'd', 'version': 3, 'reviewedAt': 5, 'correctedAh': 12, 'correctedBr': null});
+    expect([a.json['serverVersion'], a.json['correctedAh']], [3, 12]);
+    expect(DeliveryRepository.merge(a, {'id': 'd', 'version': 3, 'reviewedAt': 5, 'correctedAh': 12, 'correctedBr': null}), isFalse);
   });
 }

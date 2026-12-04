@@ -68,6 +68,16 @@ class _PoseFrameState extends State<PoseFrame> {
 
   void _load() {
     final f = widget.frame;
+    if (widget.a.framesDeleted) {
+      // Retention deleted the picture; the skeleton is still drawn on a plain background (FR-M10-05).
+      if (_shown != f || !_missing) {
+        _image = null;
+        _shown = f;
+        _missing = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => widget.onShown?.call(f));
+      }
+      return;
+    }
     final stream = _provider(f).resolve(createLocalImageConfiguration(context));
     if (_stream?.key == stream.key && _shown == f) return;
     if (_listener != null) _stream?.removeListener(_listener!);
@@ -80,8 +90,14 @@ class _PoseFrameState extends State<PoseFrame> {
       });
       widget.onShown?.call(f);
     }, onError: (e, _) {
-      // A server copy whose frames never finished uploading, or no connection.
-      if (mounted && widget.frame == f) setState(() => _missing = true);
+      // A server copy whose frames never finished uploading, or no connection: still draw the skeleton.
+      if (mounted && widget.frame == f) {
+        setState(() {
+          _image = null;
+          _missing = true;
+          _shown = f;
+        });
+      }
     });
     _stream = stream..addListener(_listener!);
   }
@@ -129,7 +145,14 @@ class _PoseFrameState extends State<PoseFrame> {
         child: Stack(fit: StackFit.expand, children: [
           if (_image != null) RawImage(image: _image!.image, fit: BoxFit.fill),
           if (_missing && _image == null)
-            const Center(child: Text('Frame not available', style: TextStyle(color: C.paper200, fontSize: 12))),
+            Align(
+              alignment: Alignment.bottomCenter,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text(a.framesDeleted ? 'Frame deleted (retention period)' : 'Frame not available',
+                    style: const TextStyle(color: C.paper200, fontSize: 12)),
+              ),
+            ),
           if (widget.skeleton && shown != null)
             CustomPaint(
                 painter: SkeletonPainter(a.keypoints(shown), a.width.toDouble(), a.height.toDouble(), widget.labels,
@@ -163,7 +186,7 @@ class FrameViewer extends StatefulWidget {
 
 class _FrameViewerState extends State<FrameViewer> {
   late int frame = widget.frame;
-  bool skeleton = true, labels = true;
+  bool skeleton = true, labels = false; // joint labels overlap on a full frame; one tap turns them on
 
   void _go(int f) => setState(() => frame = f.clamp(widget.a.windowStart, widget.a.windowEnd));
 

@@ -937,6 +937,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
           (v) => d.maxJump = v.toDouble(), unit: '°'),
       _stepper('Error band: re-measure with AH and BR moved by up to', d.bandFrames, 1, 0, 3, (v) => d.bandFrames = v.toInt(),
           unit: ' fr'),
+      _stepper("Can't tell when the error band is wider than", d.maxBand, 1, 4, 20, (v) => d.maxBand = v.toDouble(), unit: '°'),
       SwitchListTile(
         value: d.visualOnly,
         onChanged: (v) => setState(() => d.visualOnly = v),

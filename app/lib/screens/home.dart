@@ -114,7 +114,7 @@ class _Today extends StatelessWidget {
             today.isEmpty
                 ? 'Nothing recorded yet today.'
                 : '${today.length} deliver${today.length == 1 ? 'y' : 'ies'}'
-                    '${hidden ? '' : ', $reach reach${reach == 1 ? 'es' : ''} the 15° line'}'
+                    '${hidden || reach == 0 ? '' : ', $reach reach${reach == 1 ? 'es' : ''} the 15° line'}'
                     '${check > 0 ? ', $check to check' : ''}.',
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.ink900)),
         if (open != null) ...[

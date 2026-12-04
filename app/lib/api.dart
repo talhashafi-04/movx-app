@@ -206,14 +206,20 @@ class Api {
       await _json('PUT', '/sessions/$id', json: body, ifMatch: ifMatch) as Map<String, dynamic>;
   Future<void> deleteSession(String id) => _json('DELETE', '/sessions/$id');
 
+  /// Rows this coach deleted since [since] (ms), on any device: {table, id, deletedAt}.
+  Future<List<Map<String, dynamic>>> deleted({int? since}) async =>
+      (await _json('GET', '/deleted', query: {'updatedSince': ?since?.toString()}) as List).cast<Map<String, dynamic>>();
+
   // ---- deliveries
 
-  Future<List<Map<String, dynamic>>> deliveries({String? review, String? bowlerId, String? coachId, int limit = 300}) async =>
+  Future<List<Map<String, dynamic>>> deliveries(
+          {String? review, String? bowlerId, String? coachId, int limit = 300, int? since}) async =>
       (await _json('GET', '/deliveries', query: {
         'review': ?review,
         'bowlerId': ?bowlerId,
         'coachId': ?coachId,
         'limit': '$limit',
+        'updatedSince': ?since?.toString(),
       }) as List)
           .cast<Map<String, dynamic>>();
   Future<Map<String, dynamic>> delivery(String id) async => await _json('GET', '/deliveries/$id') as Map<String, dynamic>;

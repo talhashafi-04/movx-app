@@ -39,6 +39,12 @@ def check_version(obj, expected: int | None) -> None:
         })
 
 
+def tombstone(db: Session, table: str, obj) -> None:
+    """Note a deletion so the owner's other phones drop their copy on their next delta pull."""
+    from ..models import DeletedRow
+    db.add(DeletedRow(table_name=table, row_id=obj.id, coach_id=obj.coach_id))
+
+
 def bump(obj) -> None:
     obj.version = (obj.version or 0) + 1
 

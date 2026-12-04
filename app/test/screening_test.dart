@@ -1,17 +1,39 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:movx/measurement.dart';
 import 'package:movx/pipeline.dart';
 import 'package:movx/screening.dart';
 import 'package:movx/screens/analyze.dart';
 import 'package:movx/store.dart';
 
-Analysis d(String id, double? value, {String verdict = 'clear', String model = 'x', String? type}) => Analysis({
+Analysis d(String id, double? value,
+        {String verdict = 'clear', String model = 'x', String? type, bool check = false, bool confirmed = false}) =>
+    Analysis({
       'id': id, 'version': 2, 'createdAt': 0, 'ah': 10, 'br': 20, 'pass2Model': model, 'deliveryType': ?type,
-      'ahScore': 0.9, 'brScore': 0.9, 'ahSpread': 0, 'brSpread': 0,
-      'measurement': {'deliveryId': id, 'ah': 10, 'br': 20, 'algorithm': 'elbow-2d-2', 'value': value,
+      'ahScore': 0.9, 'brScore': check ? 0.1 : 0.9, if (confirmed) 'correctedBr': 20, 'ahSpread': 0, 'brSpread': 0,
+      'measurement': {'deliveryId': id, 'ah': 10, 'br': 20, 'algorithm': Measurement.algorithm, 'policyVersion': 0, 'value': value,
           'verdict': value == null ? 'cantTell' : verdict},
     });
 
 void main() {
+  test('features review: Check deliveries wait for confirmed frames; only the latest 12 count', () {
+    final set = ScreeningSet.of([d('a', 6), d('b', 16, verdict: 'lookCloser', check: true), d('c', 8, check: true, confirmed: true)]);
+    expect(set.measured.map((a) => a.id), ['a', 'c']);
+    expect(set.unconfirmed.single.id, 'b');
+    expect(set.summary, '0 of 2 measured deliveries reach the 15° screening line; 1 needs its frames confirmed.');
+    final many = ScreeningSet.of([for (var i = 0; i < 15; i++) d('$i', 5.0 + i)]);
+    expect(many.all.length, ScreeningSet.window);
+    expect(many.earlier, 3);
+    expect(many.measured.first.id, '0'); // newest first
+  });
+
+  test('consent review due blocks recording', () {
+    final b = Bowler(id: 'b', alias: 'B', consent: true, consentAt: DateTime.now().subtract(const Duration(days: 400)));
+    expect(b.canRecord, isFalse);
+    expect(b.recordBlock, contains('Review consent'));
+    expect((Bowler(id: 'c', alias: 'C', consent: true, consentAt: DateTime.now())).canRecord, isTrue);
+    expect(Bowler(id: 'n', alias: 'N').recordBlock, contains('Record consent'));
+  });
+
   test('F1: the bowler-level answer counts deliveries reaching the line, same pose model only', () {
     final set = ScreeningSet.of([
       d('a', 6, type: 'Stock'), d('b', 9, type: 'Stock'), d('c', 14, verdict: 'lookCloser', type: 'Bouncer'),

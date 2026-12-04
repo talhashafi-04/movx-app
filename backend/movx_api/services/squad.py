@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from .. import audit, media
 from ..models import Bowler, Delivery, NetSession, User
 from ..schemas import BowlerIn, SessionIn
-from .rows import bump, check_version, owned
+from .rows import bump, check_version, owned, tombstone
 
 
 def put_bowler(db: Session, user: User, bowler_id: str, body: BowlerIn, if_match: int | None) -> Bowler:
@@ -41,7 +41,9 @@ def delete_bowler(db: Session, user: User, bowler_id: str) -> None:
         return
     deliveries = list(db.scalars(select(Delivery).where(Delivery.bowler_id == b.id)))
     for d in deliveries:
+        tombstone(db, "deliveries", d)
         db.delete(d)
+    tombstone(db, "bowlers", b)
     db.delete(b)
     audit.record(db, user, "bowler.delete", "bowler", bowler_id, deliveries=len(deliveries))
     db.commit()
@@ -68,5 +70,6 @@ def delete_session(db: Session, user: User, session_id: str) -> None:
     """Deletes the session only; its deliveries stay, no longer grouped."""
     s = owned(db, NetSession, session_id, user, write=True)
     if s is not None:
+        tombstone(db, "sessions", s)
         db.delete(s)
         db.commit()

@@ -1,13 +1,14 @@
 """Bowlers and net sessions. A coach sees and edits only their own; an admin can read everyone's.
 The rules live in services/squad.py; this module only speaks HTTP."""
 
+from datetime import UTC
 from typing import Annotated
 
 from fastapi import APIRouter, Header, Path, Query, Response, status
 from sqlalchemy import select
 
 from ..deps import DB, CurrentUser
-from ..models import Bowler, NetSession
+from ..models import Bowler, DeletedRow, NetSession
 from ..schemas import BowlerIn, BowlerOut, SessionIn, SessionOut
 from ..services import squad
 from ..services.rows import parse_if_match, since
@@ -45,6 +46,17 @@ def put_bowler(body: BowlerIn, db: DB, user: CurrentUser, bowler_id: ClientId, r
 @router.delete("/bowlers/{bowler_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_bowler(db: DB, user: CurrentUser, bowler_id: ClientId):
     squad.delete_bowler(db, user, bowler_id)
+
+
+@router.get("/deleted")
+def list_deleted(db: DB, user: CurrentUser, updated_since: UpdatedSince = None):
+    """Bowlers, sessions and deliveries deleted since a time (ms), for delta pulls. Own rows only."""
+    q = select(DeletedRow).where(DeletedRow.coach_id == user.id).order_by(DeletedRow.id)
+    if updated_since is not None:
+        q = q.where(DeletedRow.deleted_at > since(updated_since))
+    return [{"table": r.table_name, "id": r.row_id, "deletedAt": int(r.deleted_at.timestamp() * 1000)
+             if r.deleted_at.tzinfo else int(r.deleted_at.replace(tzinfo=UTC).timestamp() * 1000)}
+            for r in db.scalars(q)]
 
 
 @router.get("/sessions", response_model=list[SessionOut])

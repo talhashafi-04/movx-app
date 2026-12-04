@@ -270,6 +270,13 @@ class _ResultScreenState extends State<ResultScreen> {
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
         _ExtensionCard(a, Elbow.measure(a, ah, br, maxJump: Store.instance.settings.maxJump),
             Measurement.of(a, ah: ah, br: br), coach: coach),
+        if (a.framesDeleted) ...[
+          const SizedBox(height: 12),
+          Text(
+              'The video frames were deleted after ${Store.instance.settings.frameDays} days, as the consent record says. '
+              'The skeleton and the measurement are kept.',
+              style: TS.small),
+        ],
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: _event('Arm horizontal', 'AH', ah, a.ahConfident, (v) => setState(() => ah = v))),
@@ -340,8 +347,9 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  /// The bowler's box, the same for both stills so they line up.
-  late final Rect? _crop = a.bowlerBox();
+  /// Each still is cropped to the bowler in its own frame (one box over both rarely fits the frame).
+  final _crops = <int, Rect?>{};
+  Rect? _crop(int frame) => _crops.putIfAbsent(frame, () => a.bowlerBox({frame}));
 
   static String _offset(int d) => d == 0 ? 'As found' : '${d > 0 ? '+' : '−'}${d.abs()} frame${d.abs() == 1 ? '' : 's'}';
 
@@ -355,7 +363,7 @@ class _ResultScreenState extends State<ResultScreen> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(R.small),
           child: Stack(children: [
-            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f', elbow: true, crop: _crop),
+            PoseFrame(a: a, frame: frame, tag: (f) => '$short $f', elbow: true, crop: _crop(frame)),
             const Positioned(right: 6, bottom: 6, child: Icon(Icons.open_in_full, size: 18, color: C.paper50)),
           ]),
         ),

@@ -9,6 +9,7 @@ import '../screening.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
+import '../widgets.dart';
 import 'compare.dart';
 import 'result.dart';
 import 'sessions.dart';
@@ -73,7 +74,9 @@ class _SquadScreenState extends State<SquadScreen> {
   }
 
   Widget _row(Bowler b, List<Analysis> mine) {
-    final check = mine.where((a) => a.needsCheck).length;
+    final check = mine.where((a) => a.unconfirmed).length;
+    // The newest measured delivery, so the squad list shows where each bowler stands (UX check of 1.16).
+    final latest = mine.where((a) => a.measurement?.measured ?? false).firstOrNull;
     return InkWell(
       onTap: () => _open(BowlerProfileScreen(bowler: b)),
       child: Container(
@@ -87,6 +90,13 @@ class _SquadScreenState extends State<SquadScreen> {
               Text(b.alias, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: C.ink900)),
               const SizedBox(height: 2),
               Text('${b.armLabel} ${b.styleLabel}', style: const TextStyle(fontSize: 12, color: C.ink500)),
+              if (latest != null) ...[
+                const SizedBox(height: 3),
+                Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                  const Text('Latest ', style: TextStyle(fontSize: 12, color: C.ink500)),
+                  ExtensionTag(latest, inline: true),
+                ]),
+              ],
               const SizedBox(height: 4),
               ConsentPill(b.consent),
             ]),
@@ -240,7 +250,8 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
                   : 'The bowler agreed to being recorded and the clips being kept',
               style: const TextStyle(fontSize: 14)),
           subtitle: Text(
-              Store.instance.onPhone ? 'Deliveries stay on this phone.' : 'Deliveries stay on this phone until you upload them to the team server.',
+              '${Store.instance.onPhone ? 'Deliveries stay on this phone.' : 'Deliveries stay on this phone until you upload them to the team server.'} '
+              '${_retention(Store.instance.settings.frameDays)}',
               style: const TextStyle(fontSize: 12)),
         ),
         if (consent && under18)
@@ -333,7 +344,8 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
           final model = set.model;
           final measured = set.measured;
           final median = set.median;
-          final hidden = Store.instance.settings.visualOnly;
+          // Visual-only hides numbers from coaches; admins still see them (as in compare.dart and widgets.dart).
+          final hidden = Store.instance.settings.visualOnly && Store.instance.account?.role != Role.admin;
           return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
             Row(children: [
               BowlerAvatar(b, size: 52),
@@ -357,15 +369,10 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
               ('$check', 'to check'),
               if (!hidden) (median == null ? '–' : '${median.toStringAsFixed(1)}°', 'median extension'),
             ]),
-            if (b.consentReviewDue)
-              const Padding(
-                padding: EdgeInsets.only(top: 10),
-                child: Text('Consent is due for its yearly review (Edit).', style: TextStyle(fontSize: 12.5, color: C.ochre)),
-              ),
             if (!hidden) _ScreenCard(set),
             const SizedBox(height: 16),
             FilledButton.icon(
-              onPressed: b.consent
+              onPressed: b.canRecord
                   ? () {
                       Shell.analyzeFor(context, b);
                       Navigator.of(context).popUntil((r) => r.isFirst);
@@ -374,10 +381,10 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
               icon: const Icon(Icons.fiber_manual_record),
               label: const Text('Record a delivery'),
             ),
-            if (!b.consent)
-              const Padding(
-                padding: EdgeInsets.only(top: 6),
-                child: Text('Record consent (Edit) before recording this bowler.', style: TextStyle(fontSize: 12, color: C.ochre)),
+            if (b.recordBlock != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(b.recordBlock!, style: const TextStyle(fontSize: 12, color: C.ochre)),
               ),
             if (!hidden && measured.length >= 2) ...[
               const SizedBox(height: 24),
@@ -386,7 +393,7 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
               _ExtensionChart(measured.reversed.toList()),
               const SizedBox(height: 4),
               Text(
-                  'Each delivery\'s 2D extension, oldest on the left; the line is 15°. Only deliveries measured with $model are shown, '
+                  'Each delivery\'s 2D extension, oldest on the left; the line is 15°. Only deliveries measured with the ${_modelName(model)} model are shown, '
                   'so the trend compares like with like.',
                   style: const TextStyle(fontSize: 11.5, color: C.ink500, height: 1.4)),
             ],
@@ -463,7 +470,7 @@ class _ScreenCard extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(borderRadius: BorderRadius.circular(R.card), border: Border.all(color: C.paper300)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Eyebrow(set.complete ? 'Screening' : 'Screen this bowler · $n of ${ScreeningSet.target}'),
+        Eyebrow(set.complete ? 'Screening · latest ${set.all.length}' : 'Screen this bowler · $n of ${ScreeningSet.target}'),
         const SizedBox(height: 6),
         if (!set.complete) ...[
           LinearProgressIndicator(value: n / ScreeningSet.target, color: C.leather700, backgroundColor: C.paper200),
@@ -471,7 +478,7 @@ class _ScreenCard extends StatelessWidget {
           Text('Record ${ScreeningSet.target - n} more measured deliver${ScreeningSet.target - n == 1 ? 'y' : 'ies'}, '
               'a mix of their stock ball and variations, and tag each one\'s type on its result.', style: TS.small),
         ],
-        if (n > 0) ...[
+        if (n > 0 || set.unconfirmed.isNotEmpty) ...[
           if (!set.complete) const SizedBox(height: 8),
           Text(set.summary, style: TS.body.copyWith(fontWeight: FontWeight.w600, color: set.reach > 0 ? C.ochre : C.ink900)),
           if (r != null)
@@ -483,6 +490,13 @@ class _ScreenCard extends StatelessWidget {
               child: Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final e in set.byType.entries) Chip(label: Text('${e.key} ${e.value}'), visualDensity: VisualDensity.compact),
               ]),
+            ),
+          if (set.earlier > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                  'Counts the latest ${ScreeningSet.window} deliveries; ${set.earlier} earlier one${set.earlier == 1 ? ' is' : 's are'} in the trend below.',
+                  style: TS.caption),
             ),
           if (set.complete && set.reach > 0)
             const Padding(
@@ -524,18 +538,22 @@ class _ExtensionChart extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  Text(v[i].toStringAsFixed(0), style: const TextStyle(fontSize: 9.5, color: C.ink500)),
+                  Text(v[i].toStringAsFixed(1), style: const TextStyle(fontSize: 9.5, color: C.ink500)),
                   const SizedBox(height: 2),
                   Container(
                     height: math.max(1, h * v[i] / top),
                     constraints: const BoxConstraints(maxWidth: 28),
                     decoration: BoxDecoration(
-                      color: shown[i].needsCheck ? C.paper50 : C.ink700,
-                      border: Border.all(color: shown[i].needsCheck ? C.ochre : C.ink700, width: 1.2),
+                      color: shown[i].unconfirmed ? C.paper50 : C.ink700,
+                      border: Border.all(color: shown[i].unconfirmed ? C.ochre : C.ink700, width: 1.2),
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(shown[i].needsCheck ? '!' : '·', style: TextStyle(fontSize: 10, color: shown[i].needsCheck ? C.ochre : C.ink300)),
+                  // Short date under each bar; frames still to check are marked, not only coloured.
+                  Text(shown[i].unconfirmed ? '!' : '${shown[i].createdAt.day}/${shown[i].createdAt.month}',
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(fontSize: 8.5, color: shown[i].unconfirmed ? C.ochre : C.ink500)),
                 ]),
               ),
             ),
@@ -544,3 +562,12 @@ class _ExtensionChart extends StatelessWidget {
     );
   }
 }
+
+/// What the family is told about how long frames are kept (FR-M10-05, NSPCC guidance).
+String _retention(int days) => days <= 0
+    ? 'Video frames are kept until the bowler or the delivery is removed.'
+    : 'Video frames are deleted after ${days % 365 == 0 ? '${days ~/ 365} year${days == 365 ? '' : 's'}' : '$days days'}; '
+        'the skeleton and measurements are kept.';
+
+/// "Accurate" rather than the model's file name.
+String _modelName(String file) => (Pipeline.pass2Models[file] ?? file).split(' (').first;

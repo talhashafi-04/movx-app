@@ -125,7 +125,7 @@ class Delivery(Base):
     app_version: Mapped[str] = mapped_column(String(40), default="")
     # Before 1.16 the window keypoints lived here; new rows keep them in delivery_keypoints (revision 0006) so
     # lists never load them. The column stays until the contract revision; read through window_keypoints.
-    keypoints: Mapped[list | None] = mapped_column(JsonType)
+    keypoints: Mapped[list | None] = mapped_column(JsonType, deferred=True)
     # 1.13 (revision 0002): capture and provenance. Null on rows from older phones (240 fps was assumed).
     capture_fps: Mapped[float | None] = mapped_column(Float)
     play_fps: Mapped[float | None] = mapped_column(Float)
@@ -180,6 +180,20 @@ class Delivery(Base):
             or self.ah_spread > self.max_spread
             or self.br_spread > self.max_spread
         )
+
+
+class DeletedRow(Base):
+    """A tombstone (1.17, revision 0007): a delta pull returns these so other phones delete their copies."""
+
+    __tablename__ = "deleted_rows"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    table_name: Mapped[str] = mapped_column(String(16))  # bowlers | sessions | deliveries
+    row_id: Mapped[str] = mapped_column(String(64))
+    coach_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+    __table_args__ = (Index("ix_deleted_rows_coach_deleted", "coach_id", "deleted_at"),)
 
 
 class DeliveryKeypoints(Base):

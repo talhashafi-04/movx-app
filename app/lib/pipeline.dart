@@ -54,6 +54,13 @@ class Analysis {
   bool get fpsDoubtful => fpsAssumed && br - ah < 18;
 
   bool get corrected => json['correctedAh'] != null || json['correctedBr'] != null;
+
+  /// The window frames were deleted by the retention period (FR-M10-05); keypoints and measurement stay.
+  /// Server copies say so with framesDeleted.
+  bool get framesDeleted => json['framesDeletedAt'] != null || json['framesDeleted'] == true;
+
+  /// Check, and nobody has confirmed the frames yet: its extension can't be trusted for screening.
+  bool get unconfirmed => needsCheck && !corrected && !reviewed;
   double get ahScore => (json['ahScore'] as num).toDouble();
   double get brScore => (json['brScore'] as num).toDouble();
   int get ahSpread => json['ahSpread'] as int;
@@ -92,11 +99,12 @@ class Analysis {
     return fresh;
   }
 
-  /// The bowler's box over AH and BR, padded and 3:4, in original-frame pixels, for cropped stills (UX8).
+  /// The bowler's box over [frames] (default AH and BR), padded and 3:4, in original-frame pixels, for cropped
+  /// stills (UX8).
   /// Null without keypoints or when nobody was found.
-  Rect? bowlerBox() {
+  Rect? bowlerBox([Set<int>? frames]) {
     double? x0, y0, x1, y1;
-    for (final f in {ah, br}) {
+    for (final f in frames ?? {ah, br}) {
       final k = keypoints(f);
       if (k == null) continue;
       for (var j = 0; j < 17; j++) {
@@ -116,7 +124,12 @@ class Analysis {
     } else {
       w = h * 3 / 4;
     }
-    if (w >= width || h >= height) return null;
+    // Taller than the frame (the usual case for a full-height bowler): use the full height, still 3:4.
+    if (h > height) {
+      h = height.toDouble();
+      w = h * 3 / 4;
+    }
+    if (w >= width) return null;
     final l = (cx - w / 2).clamp(0.0, width - w), t = (cy - h / 2).clamp(0.0, height - h);
     return Rect.fromLTWH(l, t, w, h);
   }
@@ -291,6 +304,12 @@ class Pipeline extends ChangeNotifier {
     state = RunState.idle;
     runId = null;
   }
+
+  /// Several clips from the gallery, for the batch queue (F5).
+  Future<List<String>> pickVideos() => backend.pickVideos();
+
+  /// The few-second clip check after import (frame rate, length, bowler found, arm side).
+  Future<Map<String, dynamic>> quickCheck(String video) => backend.quickCheck(video);
 
   /// Deletes the frames of deliveries recorded more than [days] ago (FR-M10-05). The keypoints, the
   /// measurement and the curve stay; the stills say "Frame not available".
