@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'pipeline.dart';
+import 'queue.dart';
 import 'screens/analyze.dart';
 import 'store.dart';
 
@@ -33,10 +34,7 @@ class Demo {
       await p.db.deleteDelivery(prev);
     }
     if (!context.mounted) return;
-    await Navigator.push(
-        context,
-        MaterialPageRoute(
-            builder: (_) => ProcessingScreen(uri: uri, pass2Model: Store.instance.settings.pass2Model, demo: true)));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ProcessingScreen(job: AnalysisQueue.instance.addDemo(uri))));
   }
 
   /// Remembers the latest demo run, so the next one replaces it.

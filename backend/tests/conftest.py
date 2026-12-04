@@ -65,9 +65,10 @@ def new_id():
     return str(uuid.uuid4())
 
 
-def bowler(client, tok, consent=True, alias="Ali"):
+def bowler(client, tok, consent=True, alias="Ali", research=True):
     bid = new_id()
-    r = client.put(f"/api/v1/bowlers/{bid}", json={"alias": alias, "consent": consent}, headers=auth(tok))
+    r = client.put(f"/api/v1/bowlers/{bid}", json={"alias": alias, "consent": consent, "consentResearch": research},
+                   headers=auth(tok))
     assert r.status_code == 200, r.text
     return bid
 

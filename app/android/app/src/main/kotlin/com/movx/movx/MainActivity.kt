@@ -56,6 +56,22 @@ class MainActivity : FlutterActivity() {
                         addCategory(Intent.CATEGORY_OPENABLE); type = "video/*"
                     }, PICK)
                 }
+                // Several clips for the batch queue (F5); each grant is kept so the queue can open them later.
+                "pickVideos" -> {
+                    pending = result
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE); type = "video/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }, PICK_MANY)
+                }
+                "quickCheck" -> {
+                    val uri = Uri.parse(call.argument<String>("uri")!!)
+                    Thread {
+                        val r = runCatching { Analyzer(this, PASS1, DEFAULT_PASS2, { _, _ -> }, { false }).quickCheck(uri) }
+                            .getOrElse { mapOf("ok" to false, "code" to "failed", "message" to "${it.javaClass.simpleName}: ${it.message}") }
+                        ui.post { result.success(r) }
+                    }.start()
+                }
                 "recordVideo" -> {
                     pending = result
                     startActivityForResult(Intent(this, RecordActivity::class.java), RECORD)
@@ -83,6 +99,11 @@ class MainActivity : FlutterActivity() {
     private fun analyze(uri: Uri, id: String, pass2: String, meta: Map<String, Any?>) {
         cancel = false
         running = true
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), NOTIFY)
+        }
+        AnalysisService.start(this, "Analysing a delivery")
         val out = File(analysesDir(), id).apply { mkdirs() }
         Thread {
             var lastSent = 0L
@@ -91,6 +112,7 @@ class MainActivity : FlutterActivity() {
                 if (now - lastSent > 150 || f >= 1.0) {
                     lastSent = now
                     send("progress", mapOf("id" to id, "stage" to stage, "fraction" to f))
+                    AnalysisService.update(this, stage, (f * 100).toInt())
                 }
             }, { cancel })
             try {
@@ -107,6 +129,7 @@ class MainActivity : FlutterActivity() {
                 send("failed", mapOf("id" to id, "message" to "${t.javaClass.simpleName}: ${t.message}"))
             } finally {
                 running = false
+                AnalysisService.stop(this)
             }
         }.start()
     }
@@ -118,12 +141,22 @@ class MainActivity : FlutterActivity() {
         pending = null
         if (requestCode == PICK || requestCode == RECORD) {
             r.success(if (resultCode == Activity.RESULT_OK) data?.data?.toString() else null)
+        } else if (requestCode == PICK_MANY) {
+            val uris = ArrayList<Uri>()
+            if (resultCode == Activity.RESULT_OK) {
+                val clip = data?.clipData
+                if (clip != null) for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) else data?.data?.let { uris.add(it) }
+            }
+            for (u in uris) runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            r.success(uris.map { it.toString() })
         }
     }
 
     companion object {
         const val PICK = 1
         const val RECORD = 2
+        const val PICK_MANY = 3
+        const val NOTIFY = 4
         const val PASS1 = "yolo26n-pose.tflite"
         const val DEFAULT_PASS2 = "yolo26x-pose_int8w.tflite"
     }

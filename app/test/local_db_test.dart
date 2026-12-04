@@ -155,7 +155,7 @@ void main() {
     await again.close();
   });
 
-  test('TC-28: a version 1 database upgrades to version 2 and keeps its data', () async {
+  test('TC-28: a version 1 database upgrades to the current version and keeps its data', () async {
     final path = p.join(await getDatabasesPath(), 'movx.db');
     final v1 = await openDatabase(path, version: 1, onCreate: (db, _) async {
       await db.execute('CREATE TABLE docs (name TEXT PRIMARY KEY, json TEXT NOT NULL)');
@@ -179,6 +179,12 @@ void main() {
     await db.addAttempt({'id': 'a1', 'createdAt': 5, 'code': 'no_bowler', 'stage': 'Scanning'});
     expect((await db.measurements())['d1']!['value'], 4.2);
     expect((await db.attempts()).single['code'], 'no_bowler');
+    // Version 3: the consent record rides along with the bowler.
+    await db.saveSquad([
+      {'id': 'b1', 'alias': 'A', 'consent': true, 'consentBy': 'guardian', 'guardianName': 'P', 'childAgrees': true, 'consentResearch': true},
+    ], []);
+    final b = (await db.bowlers()).single;
+    expect([b['consentBy'], b['guardianName'], b['childAgrees'], b['consentResearch']], ['guardian', 'P', true, true]);
     // Deleting the delivery takes its measurement with it.
     await db.deleteDelivery('d1');
     expect(await db.measurements(), isEmpty);

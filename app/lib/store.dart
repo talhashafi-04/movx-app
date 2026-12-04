@@ -55,6 +55,11 @@ class Bowler {
     this.under18 = false,
     this.notes = '',
     this.coachName = '',
+    this.consentBy = 'bowler',
+    this.guardianName = '',
+    this.childAgrees,
+    this.consentResearch = false,
+    this.consentReviewedAt,
   });
   final String id;
   String alias;
@@ -67,6 +72,20 @@ class Bowler {
 
   /// Filled in for admins, who see every coach's bowlers.
   String coachName;
+
+  /// The consent record (FR-M10-02): "bowler" or "guardian" (with the guardian's name), the child's own
+  /// agreement for an under-18, research use (the labels export, FR-M10-08) and the yearly review.
+  String consentBy;
+  String guardianName;
+  bool? childAgrees;
+  bool consentResearch;
+  DateTime? consentReviewedAt;
+
+  /// A year after it was given or last reviewed, the coach is asked to review consent.
+  bool get consentReviewDue {
+    final since = consentReviewedAt ?? consentAt;
+    return consent && since != null && DateTime.now().difference(since).inDays >= 365;
+  }
 
   String get armLabel => arm == Arm.right ? 'Right-arm' : 'Left-arm';
   String get styleLabel => style == Style.pace ? 'pace' : 'spin';
@@ -88,6 +107,11 @@ class Bowler {
         'under18': under18,
         'notes': notes,
         'coachName': coachName,
+        'consentBy': consentBy,
+        'guardianName': guardianName,
+        'childAgrees': childAgrees,
+        'consentResearch': consentResearch,
+        'consentReviewedAt': _iso(consentReviewedAt),
       };
   static Bowler fromJson(Map<String, dynamic> j) => Bowler(
         id: j['id'] as String,
@@ -99,6 +123,11 @@ class Bowler {
         under18: j['under18'] as bool? ?? false,
         notes: j['notes'] as String? ?? '',
         coachName: j['coachName'] as String? ?? '',
+        consentBy: j['consentBy'] as String? ?? 'bowler',
+        guardianName: j['guardianName'] as String? ?? '',
+        childAgrees: j['childAgrees'] as bool?,
+        consentResearch: j['consentResearch'] as bool? ?? false,
+        consentReviewedAt: _date(j['consentReviewedAt']),
       );
 }
 
@@ -152,6 +181,10 @@ class ScreeningSettings {
   /// Visual-only mode (mid report 9.1 fallback): coaches see frames and the angle curve, no number.
   bool visualOnly = false;
 
+  /// Delivery-window frames are deleted this many days after recording; keypoints and the measurement stay
+  /// (FR-M10-05). 0 keeps them.
+  int frameDays = 0;
+
   Map<String, dynamic> toJson() => {
         'version': version,
         'minScore': minScore,
@@ -164,6 +197,7 @@ class ScreeningSettings {
         'maxJump': maxJump,
         'bandFrames': bandFrames,
         'visualOnly': visualOnly,
+        'frameDays': frameDays,
       };
 
   /// What the pipeline needs for its reject gates.
@@ -184,6 +218,7 @@ class ScreeningSettings {
     minSpan = n('minSpan')?.toInt() ?? minSpan;
     maxJump = n('maxJump')?.toDouble() ?? maxJump;
     bandFrames = n('bandFrames')?.toInt() ?? bandFrames;
+    frameDays = n('frameDays')?.toInt() ?? frameDays;
     visualOnly = j['visualOnly'] as bool? ?? visualOnly;
   }
 
@@ -257,6 +292,7 @@ class Store extends ChangeNotifier {
       ..clear()
       ..addAll(await _db.outbox());
     if (onPhone) await _claimUnowned();
+    unawaited(Pipeline.instance.purgeFrames(settings.frameDays));
     loaded = true;
     notifyListeners();
     if (account != null && !onPhone) unawaited(refresh());
@@ -384,6 +420,7 @@ class Store extends ChangeNotifier {
     if (!onPhone) next.read(await _api.putScreening(next.toJson()));
     settings.read(next.toJson());
     await _db.putDoc('settings', settings.toJson());
+    unawaited(Pipeline.instance.purgeFrames(settings.frameDays));
     notifyListeners();
   }
 
@@ -678,6 +715,11 @@ class Store extends ChangeNotifier {
             'consent': b.consent,
             'consentAt': _iso(b.consentAt),
             'notes': b.notes,
+            'consentBy': b.consentBy,
+            'guardianName': b.guardianName,
+            'childAgrees': b.childAgrees,
+            'consentResearch': b.consentResearch,
+            'consentReviewedAt': _iso(b.consentReviewedAt),
           });
         }
       case 'deleteBowler':
@@ -738,6 +780,8 @@ class Store extends ChangeNotifier {
       'pass2Accelerator', 'pass1Ms', 'pass2Ms', 'keypoints',
       // 1.13: capture, policy and model provenance (FR-M10-07, FR-M13-01, FR-M13-03); older servers ignore them.
       'captureFps', 'playFps', 'fps', 'fpsAssumed', 'durationMs', 'armVisibility', 'policyVersion', 'models',
+      // 1.15: the screening set's delivery type (F1).
+      'deliveryType',
     ];
     return {for (final k in keys) k: a.json[k], 'appVersion': a.json['appVersion'] ?? appVersion, 'measurement': a.measurement?.json};
   }

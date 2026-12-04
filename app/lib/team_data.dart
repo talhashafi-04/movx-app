@@ -133,7 +133,9 @@ class PhoneTeamData implements TeamData {
       return RegExp(r'[",\r\n]').hasMatch(t) ? '"${t.replaceAll('"', '""')}"' : t;
     }
 
-    final rows = (await deliveries(review: 'reviewed'))..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    // Only deliveries of bowlers who agreed to research use enter the dataset (FR-M10-08).
+    final rows = (await deliveries(review: 'reviewed')).where((a) => store.bowler(a.bowlerId)?.consentResearch ?? false).toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     return [
       'delivery_id,coach,bowler,recorded_at,ah_frame,br_frame,detected_ah,detected_br,bin,reviewed_by,extension_2d,verdict,pose_model',
       for (final a in rows)

@@ -10,7 +10,7 @@ from .. import audit
 from ..deps import DB, AdminUser, CurrentUser
 from ..models import Attempt, AuditEvent, Bowler, Delivery, Measurement, User
 from ..schemas import AuditOut, CountItem, OverviewOut, ScreeningSettings
-from ..settings_store import save_screening, screening
+from ..settings_store import purge_frames, save_screening, screening
 from .deliveries import flagged
 
 router = APIRouter(tags=["settings and admin"])
@@ -26,8 +26,22 @@ def get_screening(db: DB, user: CurrentUser):
 def put_screening(body: ScreeningSettings, db: DB, admin: AdminUser):
     saved = save_screening(db, body, admin)
     audit.record(db, admin, "settings.screening", "settings", "screening", **saved.model_dump())
+    n = purge_frames(db, saved.frame_days)
+    if n:
+        audit.record(db, admin, "frames.purge", "settings", "screening", deliveries=n, days=saved.frame_days)
     db.commit()
     return saved
+
+
+@router.post("/admin/purge-frames")
+def purge(db: DB, admin: AdminUser):
+    """Applies the frame retention period now (FR-M10-05). Safe to call any time, e.g. from a daily cron."""
+    days = screening(db).frame_days
+    n = purge_frames(db, days)
+    if n:
+        audit.record(db, admin, "frames.purge", "settings", "screening", deliveries=n, days=days)
+    db.commit()
+    return {"deleted": n, "days": days}
 
 
 @router.get("/admin/overview", response_model=OverviewOut)
@@ -69,7 +83,9 @@ def labels_csv(db: DB, admin: AdminUser):
     w = csv.writer(out)
     w.writerow(["delivery_id", "coach", "bowler", "recorded_at", "ah_frame", "br_frame", "detected_ah", "detected_br", "bin", "reviewed_by",
                 "extension_2d", "verdict", "pose_model"])
-    q = (select(Delivery).where(Delivery.reviewed_at.is_not(None))
+    # Only deliveries of bowlers who agreed to research use enter the dataset (FR-M10-08).
+    q = (select(Delivery).join(Bowler, Bowler.id == Delivery.bowler_id)
+         .where(Delivery.reviewed_at.is_not(None), Bowler.consent_research.is_(True))
          .options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer),
                   joinedload(Delivery.measurement))
          .order_by(Delivery.recorded_at))

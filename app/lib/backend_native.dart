@@ -25,6 +25,11 @@ class NativeBackend extends Backend {
   @override
   Future<String?> recordVideo() => _ch.invokeMethod<String>('recordVideo');
   @override
+  Future<List<String>> pickVideos() async => ((await _ch.invokeMethod<List>('pickVideos')) ?? const []).cast<String>();
+  @override
+  Future<Map<String, dynamic>> quickCheck(String video) async =>
+      Map<String, dynamic>.from((await _ch.invokeMethod<Map>('quickCheck', {'uri': video}))!);
+  @override
   Future<String> putDemoVideo(Uint8List bytes) async {
     // A file next to the analyses (not a folder, so it is never listed as one).
     final f = File(await _dir('.demo.mp4'));
@@ -81,6 +86,11 @@ class NativeBackend extends Backend {
 
   @override
   Future<void> delete(String id) async => Directory(await _dir(id)).delete(recursive: true);
+  @override
+  Future<void> deleteFrames(String id) async {
+    final d = Directory('${await _dir(id)}/frames');
+    if (await d.exists()) await d.delete(recursive: true);
+  }
 
   Future<File> _store(String name) async {
     final root = Directory(await _dir(''));

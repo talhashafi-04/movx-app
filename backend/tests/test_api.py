@@ -298,3 +298,35 @@ def test_policy_versions_count_up(client, admin):
     r1 = client.put(f"{V}/settings/screening", json=s | {"minArmConf": 0.6}, headers=auth(a)).json()
     r2 = client.put(f"{V}/settings/screening", json=r1 | {"visualOnly": True}, headers=auth(a)).json()
     assert (r1["version"], r2["version"]) == (1, 2) and r2["minArmConf"] == 0.6 and r2["visualOnly"] is True
+
+
+def test_consent_record_research_export_and_frame_retention(client, admin, coach):
+    """FR-M10-02/05/08, TC-23: the consent record round-trips, only research-consented bowlers enter the
+    labels export, and old frames are deleted while keypoints and the measurement stay."""
+    t, a = coach["accessToken"], admin["accessToken"]
+    bid = new_id()
+    r = client.put(f"{V}/bowlers/{bid}", headers=auth(t), json={
+        "alias": "Junior", "under18": True, "consent": True, "consentBy": "guardian", "guardianName": "Parent",
+        "childAgrees": True, "consentResearch": False})
+    assert r.status_code == 200 and r.json()["consentBy"] == "guardian" and r.json()["guardianName"] == "Parent"
+    assert r.json()["consentAt"] is not None and r.json()["childAgrees"] is True
+    research = bowler(client, t, alias="Adult")
+    ids = {}
+    for b in (bid, research):
+        did = new_id()
+        assert client.put(f"{V}/deliveries/{did}", json=delivery_body(b, deliveryType="Bouncer", measurement=_measurement()),
+                          headers=auth(t)).status_code == 200
+        assert client.put(f"{V}/deliveries/{did}/frames", content=_zip({"00000.jpg": JPEG}), headers=auth(t)).status_code == 200
+        client.post(f"{V}/deliveries/{did}/review", json={"ah": 272, "br": 277, "bin": "clean"}, headers=auth(a))
+        ids[b] = did
+    csv = client.get(f"{V}/admin/labels.csv", headers=auth(a)).text
+    assert ids[research] in csv and ids[bid] not in csv
+    d = client.get(f"{V}/deliveries/{ids[bid]}", headers=auth(t)).json()
+    assert d["deliveryType"] == "Bouncer" and d["framesUploaded"] == 1 and not d["framesDeleted"]
+    # recorded in 2025 (createdAt), so a 30-day retention deletes the frames on save
+    s = client.get(f"{V}/settings/screening", headers=auth(a)).json() | {"frameDays": 30}
+    assert client.put(f"{V}/settings/screening", json=s, headers=auth(a)).status_code == 200
+    d = client.get(f"{V}/deliveries/{ids[bid]}", headers=auth(t)).json()
+    assert d["framesDeleted"] and d["framesUploaded"] == 0 and len(d["keypoints"]) > 0 and d["measurement"]["value"] == 4.9
+    assert client.get(f"{V}/deliveries/{ids[bid]}/frames/00000.jpg", headers=auth(t)).status_code == 404
+    assert client.post(f"{V}/admin/purge-frames", headers=auth(a)).json() == {"deleted": 0, "days": 30}

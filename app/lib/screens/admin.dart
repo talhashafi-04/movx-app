@@ -947,6 +947,13 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
             style: TextStyle(fontSize: 12.5, color: C.ink500)),
       ),
       const SizedBox(height: 16),
+      const SectionHeading('Keep frames', eyebrow: 'Retention'),
+      const SizedBox(height: 4),
+      _stepper(d.frameDays == 0 ? 'Delivery frames are kept until the delivery is deleted.' : 'Delete delivery frames after',
+          d.frameDays, 30, 0, 720, (v) => d.frameDays = v.toInt(), unit: d.frameDays == 0 ? '' : ' days'),
+      const Text('Keypoints, the measurement and the curve stay, so trends and the labels export keep working.',
+          style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+      const SizedBox(height: 16),
       const SectionHeading('Pose model for the delivery', eyebrow: 'Default'),
       const SizedBox(height: 4),
       RadioGroup<String>(

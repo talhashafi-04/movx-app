@@ -45,6 +45,7 @@ def summary(d: Delivery, full: bool = False, policy: ScreeningSettings | None = 
         bin=d.bin, reviewed_at=_ms(d.reviewed_at), reviewed_by=d.reviewer.name if d.reviewer else None,
         fps=d.fps, fps_assumed=d.fps_assumed, capture_fps=d.capture_fps, policy_version=d.policy_version,
         app_version=d.app_version or "", measurement=d.measurement.data if d.measurement else None,
+        delivery_type=d.delivery_type, frames_deleted=d.frames_deleted_at is not None,
     )
     if full:
         return DeliveryOut(keypoints=d.keypoints, **data)
@@ -152,7 +153,7 @@ def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: Clien
         pass2_ms=body.pass2_ms, app_version=body.app_version, keypoints=body.keypoints,
         capture_fps=body.capture_fps, play_fps=body.play_fps, fps=body.fps, fps_assumed=body.fps_assumed,
         duration_ms=body.duration_ms, arm_visibility=body.arm_visibility, policy_version=body.policy_version,
-        models=body.models,
+        models=body.models, delivery_type=body.delivery_type,
     )
     d = _get(db, delivery_id, user, write=True)
     if d is None:

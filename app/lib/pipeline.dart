@@ -59,6 +59,9 @@ class Analysis {
   int get ahSpread => json['ahSpread'] as int;
   int get brSpread => json['brSpread'] as int;
   String? get bowlerId => json['bowlerId'] as String?;
+
+  /// Delivery type the coach tagged (screening.dart), or null.
+  String? get deliveryType => json['deliveryType'] as String?;
   String? get sessionId => json['sessionId'] as String?;
   String get bowler => Store.instance.bowler(bowlerId)?.alias ?? json['bowler'] as String? ?? '';
 
@@ -287,6 +290,22 @@ class Pipeline extends ChangeNotifier {
   void reset() {
     state = RunState.idle;
     runId = null;
+  }
+
+  /// Deletes the frames of deliveries recorded more than [days] ago (FR-M10-05). The keypoints, the
+  /// measurement and the curve stay; the stills say "Frame not available".
+  Future<void> purgeFrames(int days) async {
+    if (days <= 0) return;
+    final cut = DateTime.now().subtract(Duration(days: days));
+    for (final row in await db.deliveries()) {
+      final a = Analysis(row);
+      if (a.json['framesDeletedAt'] != null || !a.createdAt.isBefore(cut)) continue;
+      final full = await load(a.id);
+      if (full == null) continue;
+      await backend.deleteFrames(a.id);
+      full.json['framesDeletedAt'] = DateTime.now().millisecondsSinceEpoch;
+      await full.save();
+    }
   }
 
   Future<Analysis?> load(String id) async {

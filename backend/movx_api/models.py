@@ -4,7 +4,7 @@ users (coaches and admins), bowlers, net sessions, deliveries and their results,
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -61,6 +61,12 @@ class Bowler(Base):
     under18: Mapped[bool] = mapped_column(Boolean, default=False)
     consent: Mapped[bool] = mapped_column(Boolean, default=False)
     consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # 1.15: the consent record (FR-M10-02): who gave it, the child's own agreement, research purpose, review.
+    consent_by: Mapped[str] = mapped_column(String(10), default="bowler", server_default="bowler")  # bowler | guardian
+    guardian_name: Mapped[str] = mapped_column(String(120), default="", server_default="")
+    child_agrees: Mapped[bool | None] = mapped_column(Boolean)
+    consent_research: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    consent_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
@@ -123,6 +129,8 @@ class Delivery(Base):
     arm_visibility: Mapped[float | None] = mapped_column(Float)
     policy_version: Mapped[int | None] = mapped_column(Integer)
     models: Mapped[dict | None] = mapped_column(JsonType)
+    delivery_type: Mapped[str | None] = mapped_column(String(40))  # 1.15, the screening set (F1)
+    frames_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # retention (FR-M10-05)
     frames_uploaded: Mapped[int] = mapped_column(Integer, default=0)
     bin: Mapped[str | None] = mapped_column(String(16))  # clean | degraded | reject
     label_ah: Mapped[int | None] = mapped_column(Integer)

@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../main.dart';
 import '../elbow.dart';
-import '../measurement.dart';
 import '../pipeline.dart';
+import '../screening.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -120,9 +120,19 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
   late Style style = widget.bowler?.style ?? Style.pace;
   late bool consent = widget.bowler?.consent ?? false;
   late bool under18 = widget.bowler?.under18 ?? false;
+  late String consentBy = widget.bowler?.consentBy ?? 'bowler';
+  late final guardian = TextEditingController(text: widget.bowler?.guardianName ?? '');
+  late bool childAgrees = widget.bowler?.childAgrees ?? false;
+  late bool research = widget.bowler?.consentResearch ?? false;
+  bool reviewed = false;
+
+  bool get _valid =>
+      alias.text.trim().isNotEmpty && (!consent || !under18 || (guardian.text.trim().isNotEmpty && childAgrees));
 
   Future<void> _save() async {
     final old = widget.bowler;
+    // Withdrawing consent deletes the bowler's deliveries (FR-M10-04), so it goes through Remove.
+    if (old != null && old.consent && !consent) return _remove(withdraw: true);
     final b = Bowler(
       id: old?.id ?? Store.instance.newId('b'),
       alias: alias.text.trim(),
@@ -132,16 +142,21 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
       consentAt: consent ? (old?.consent == true ? old!.consentAt : DateTime.now()) : null,
       under18: under18,
       notes: notes.text.trim(),
+      consentBy: under18 ? 'guardian' : consentBy,
+      guardianName: under18 ? guardian.text.trim() : '',
+      childAgrees: under18 ? childAgrees : null,
+      consentResearch: consent && research,
+      consentReviewedAt: reviewed ? DateTime.now() : old?.consentReviewedAt,
     );
     await Store.instance.putBowler(b);
     if (mounted) Navigator.pop(context, b);
   }
 
-  Future<void> _remove() async {
+  Future<void> _remove({bool withdraw = false}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Remove ${widget.bowler!.alias}?'),
+        title: Text(withdraw ? 'Withdraw consent for ${widget.bowler!.alias}?' : 'Remove ${widget.bowler!.alias}?'),
         content: Text(Store.instance.onPhone
             ? 'All their deliveries and frames are deleted from this phone. Do this when consent is withdrawn.'
             : 'All their deliveries and frames are deleted from this phone and from the team server. '
@@ -206,6 +221,15 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
           controlAffinity: ListTileControlAffinity.leading,
           title: const Text('Bowler is under 18', style: TextStyle(fontSize: 14)),
         ),
+        if (under18) ...[
+          const SizedBox(height: 4),
+          TextField(
+            controller: guardian,
+            onChanged: (_) => setState(() {}),
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Parent or guardian who gave consent', border: OutlineInputBorder()),
+          ),
+        ],
         CheckboxListTile(
           value: consent,
           onChanged: (v) => setState(() => consent = v!),
@@ -213,13 +237,41 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
           controlAffinity: ListTileControlAffinity.leading,
           title: Text(
               under18
-                  ? 'A parent or guardian agreed to the bowler being recorded and the clips being kept'
+                  ? 'The parent or guardian agreed to the bowler being recorded and the clips being kept'
                   : 'The bowler agreed to being recorded and the clips being kept',
               style: const TextStyle(fontSize: 14)),
           subtitle: Text(
               Store.instance.onPhone ? 'Deliveries stay on this phone.' : 'Deliveries stay on this phone until you upload them to the team server.',
               style: const TextStyle(fontSize: 12)),
         ),
+        if (consent && under18)
+          CheckboxListTile(
+            value: childAgrees,
+            onChanged: (v) => setState(() => childAgrees = v!),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('The bowler also agreed, in their own words', style: TextStyle(fontSize: 14)),
+          ),
+        if (consent)
+          CheckboxListTile(
+            value: research,
+            onChanged: (v) => setState(() => research = v!),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Clips may also be used for research (the movx training data)', style: TextStyle(fontSize: 14)),
+            subtitle: const Text('Optional. Without it, the deliveries never enter the labels export.', style: TextStyle(fontSize: 12)),
+          ),
+        if (widget.bowler?.consentReviewDue ?? false)
+          CheckboxListTile(
+            value: reviewed,
+            onChanged: (v) => setState(() => reviewed = v!),
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Consent reviewed with the bowler this year', style: TextStyle(fontSize: 14, color: C.ochre)),
+            subtitle: const Text('Consent is reviewed once a year.', style: TextStyle(fontSize: 12)),
+          ),
+        if (consent && under18 && (guardian.text.trim().isEmpty || !childAgrees))
+          const Text("An under-18 needs the guardian's name and their own agreement.", style: TextStyle(fontSize: 12, color: C.ochre)),
         const SizedBox(height: 16),
         TextField(
           controller: notes,
@@ -227,7 +279,7 @@ class _BowlerFormScreenState extends State<BowlerFormScreen> {
           decoration: const InputDecoration(labelText: 'Notes (optional)', border: OutlineInputBorder()),
         ),
         const SizedBox(height: 24),
-        FilledButton(onPressed: alias.text.trim().isEmpty ? null : _save, child: Text(editing ? 'Save changes' : 'Add to squad')),
+        FilledButton(onPressed: _valid ? _save : null, child: Text(editing ? 'Save changes' : 'Add to squad')),
       ]),
     );
   }
@@ -278,11 +330,10 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
           final items = snap.data ?? [];
           final check = items.where((a) => a.needsCheck).length;
           // Trends compare like with like: only deliveries measured with the latest pose model (FR-M4-06).
-          final model = items.isEmpty ? '' : items.first.poseModel;
-          final measured = items.where((a) => a.poseModel == model && (a.measurement?.measured ?? false)).toList();
-          final reach = measured.where((a) => a.measurement!.verdict == Verdict.lookCloser).length;
-          final ext = measured.map((a) => a.measurement!.value!).toList()..sort();
-          final median = ext.isEmpty ? null : ext[ext.length ~/ 2];
+          final set = ScreeningSet.of(items);
+          final model = set.model;
+          final measured = set.measured;
+          final median = set.median;
           final hidden = Store.instance.settings.visualOnly;
           return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
             Row(children: [
@@ -307,15 +358,12 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
               ('$check', 'to check'),
               if (!hidden) (median == null ? '–' : '${median.toStringAsFixed(1)}°', 'median extension'),
             ]),
-            if (!hidden && measured.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              // ECB Reg 3.7 style: how often, not one number (features review).
-              Text('$reach of ${measured.length} measured deliver${measured.length == 1 ? 'y reaches' : 'ies reach'} the 15° screening line.',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: reach > 0 ? C.ochre : C.ink900)),
-              if (reach > 0)
-                const Text('If it keeps happening, refer the bowler for a lab test. movx screens, it does not rule.',
-                    style: TextStyle(fontSize: 12, color: C.ink700, height: 1.4)),
-            ],
+            if (b.consentReviewDue)
+              const Padding(
+                padding: EdgeInsets.only(top: 10),
+                child: Text('Consent is due for its yearly review (Edit).', style: TextStyle(fontSize: 12.5, color: C.ochre)),
+              ),
+            if (!hidden) _ScreenCard(set),
             const SizedBox(height: 16),
             FilledButton.icon(
               onPressed: b.consent
@@ -402,6 +450,53 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
 }
 
 /// Bars of AH→BR time per delivery. Deliveries that need checking are hatched and labelled, not only coloured.
+/// "Screen this bowler" (F1): six or more measured deliveries, tagged by type, give one bowler-level answer
+/// that counts deliveries reaching the line (ECB Reg. 3.7). Median and range are context only.
+class _ScreenCard extends StatelessWidget {
+  const _ScreenCard(this.set);
+  final ScreeningSet set;
+  @override
+  Widget build(BuildContext context) {
+    final n = set.measured.length;
+    final r = set.range;
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(R.card), border: Border.all(color: C.paper300)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Eyebrow(set.complete ? 'Screening' : 'Screen this bowler · $n of ${ScreeningSet.target}'),
+        const SizedBox(height: 6),
+        if (!set.complete) ...[
+          LinearProgressIndicator(value: n / ScreeningSet.target, color: C.leather700, backgroundColor: C.paper200),
+          const SizedBox(height: 8),
+          Text('Record ${ScreeningSet.target - n} more measured deliver${ScreeningSet.target - n == 1 ? 'y' : 'ies'}, '
+              'a mix of their stock ball and variations, and tag each one\'s type on its result.', style: TS.small),
+        ],
+        if (n > 0) ...[
+          if (!set.complete) const SizedBox(height: 8),
+          Text(set.summary, style: TS.body.copyWith(fontWeight: FontWeight.w600, color: set.reach > 0 ? C.ochre : C.ink900)),
+          if (r != null)
+            Text('Median ${set.median!.toStringAsFixed(1)}°, range ${r.$1.toStringAsFixed(1)}° to ${r.$2.toStringAsFixed(1)}°.',
+                style: TS.small),
+          if (set.byType.length > 1 || !set.byType.containsKey('Untagged'))
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final e in set.byType.entries) Chip(label: Text('${e.key} ${e.value}'), visualDensity: VisualDensity.compact),
+              ]),
+            ),
+          if (set.complete && set.reach > 0)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Deliveries reaching the line are worth a closer look and, if it keeps happening, a lab test. '
+                  'movx screens; it does not rule.', style: TS.caption),
+            ),
+        ],
+      ]),
+    );
+  }
+}
+
 /// One bar per delivery, the 15° screening line drawn across (FR-M4-06).
 class _ExtensionChart extends StatelessWidget {
   const _ExtensionChart(this.items);

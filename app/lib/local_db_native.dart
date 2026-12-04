@@ -14,7 +14,7 @@ LocalDb createLocalDb(Backend backend) => SqliteDb(backend);
 ///   sessions(id, started_at, ended_at, location, camera)
 ///   deliveries(id, coach_id, bowler_id, session_id, created_at, bin, reviewed_at, sync, summary)
 ///   outbox(seq, kind, id)                  changes waiting for the team server, in order
-/// Version 2:
+/// Version 3: bowlers.consent_record (JSON). Version 2:
 ///   measurements(delivery_id, ah, br, algorithm, json)   2D extension, error band, verdict (A4)
 ///   attempts(id, created_at, code, stage, json)          rejected and failed runs, no frames (A5)
 class SqliteDb extends LocalDb {
@@ -70,6 +70,11 @@ class SqliteDb extends LocalDb {
           id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, code TEXT NOT NULL, stage TEXT, json TEXT NOT NULL)''');
       await db.execute('CREATE INDEX attempts_created ON attempts (created_at)');
     },
+    // 2 -> 3 (app 1.15): the rest of the consent record (who, guardian, child's agreement, research, review),
+    // as JSON so later fields need no migration.
+    (db) async {
+      await db.execute("ALTER TABLE bowlers ADD COLUMN consent_record TEXT NOT NULL DEFAULT '{}'");
+    },
   ];
 
   Future<void> close() => _db.close();
@@ -111,7 +116,10 @@ class SqliteDb extends LocalDb {
         'under18': b['under18'] == true ? 1 : 0,
         'notes': b['notes'] ?? '',
         'coach_name': b['coachName'] ?? '',
+        'consent_record': jsonEncode({for (final k in _consentKeys) k: b[k]}),
       };
+
+  static const _consentKeys = ['consentBy', 'guardianName', 'childAgrees', 'consentResearch', 'consentReviewedAt'];
 
   static Map<String, dynamic> _bowlerJson(Map<String, Object?> r) => {
         'id': r['id'],
@@ -123,6 +131,7 @@ class SqliteDb extends LocalDb {
         'under18': r['under18'] == 1,
         'notes': r['notes'],
         'coachName': r['coach_name'],
+        ...(jsonDecode(r['consent_record'] as String? ?? '{}') as Map<String, dynamic>)..removeWhere((_, v) => v == null),
       };
 
   static Map<String, Object?> _sessionRow(Map<String, dynamic> s) => {

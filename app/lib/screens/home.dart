@@ -9,6 +9,7 @@ import '../store.dart';
 import '../measurement.dart';
 import '../theme.dart';
 import '../widgets.dart';
+import 'analyze.dart';
 import 'learn.dart';
 import 'result.dart';
 import 'sessions.dart';
@@ -50,6 +51,7 @@ class _HomeScreenState extends State<HomeScreen> {
             final loading = snap.connectionState != ConnectionState.done;
             return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               _Today(all),
+              const QueueCard(),
               const SizedBox(height: 14),
               FilledButton.icon(
                 onPressed: () => Shell.goTab(context, 1),

@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import com.google.ai.edge.litert.Environment
 import com.movx.movx.core.Features
+import com.movx.movx.core.ClipCheck
 import com.movx.movx.core.PoseDecode
 import com.movx.movx.core.Tcn
 import org.json.JSONArray
@@ -60,6 +61,52 @@ class Analyzer(
         (p["minSpan"] as? Number)?.let { minSpan = it.toInt() }
     }
     private val tcn by lazy { context.assets.open("models/tcn.bin").use { Tcn.load(it) } }
+
+    /**
+     * The quick clip check (UX add, F arm check): metadata and the small pose model on 12 frames spread over
+     * the clip, in a few seconds, so a coach hears about a wrong frame rate, a short clip, no bowler or the
+     * wrong side before the full analysis. Returns facts only; the app applies the policy.
+     */
+    fun quickCheck(uri: Uri): Map<String, Any?> {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(context, uri)
+        } catch (e: Exception) {
+            r.release()
+            return mapOf("ok" to false, "code" to "cant_open")
+        }
+        try {
+            val rotation = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+            val durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0
+            val captureFps = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toFloatOrNull()?.takeIf { it > 0f }
+            val frames = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toIntOrNull()
+            val samples = ArrayList<FloatArray>()
+            PoseModel(context, env, "models/$pass1Model").use { m ->
+                for (i in 0 until 12) {
+                    val t = durationMs * 1000 * (i + 1) / 13
+                    val b = r.getScaledFrameAtTime(t, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, PASS1_SIDE, PASS1_SIDE) ?: continue
+                    val up = if (rotation % 360 == 0) b else android.graphics.Bitmap.createBitmap(
+                        b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(rotation.toFloat()) }, true)
+                    val k = FloatArray(51) { Float.NaN }
+                    m.detect(up).let(PoseDecode::largest)?.kpts?.copyInto(k)
+                    samples.add(k)
+                    if (up !== b) up.recycle()
+                    b.recycle()
+                }
+            }
+            return mapOf(
+                "ok" to true,
+                "durationMs" to durationMs,
+                "captureFps" to captureFps?.toDouble(),
+                "playFps" to if (frames != null && durationMs > 0) frames * 1000.0 / durationMs else null,
+                "frames" to frames,
+                "bowlerFound" to ClipCheck.bowlerFound(samples),
+                "nearArm" to ClipCheck.nearArm(samples),
+            )
+        } finally {
+            r.release()
+        }
+    }
 
     /** [meta] (coach, bowler, session, thresholds, app version) is written into result.json with the
      *  measurement, so a delivery is never saved without its owner (A3). */

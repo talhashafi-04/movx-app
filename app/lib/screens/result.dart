@@ -7,6 +7,7 @@ import '../elbow.dart';
 import '../elbow_curve.dart';
 import '../measurement.dart';
 import '../pipeline.dart';
+import '../screening.dart';
 import '../role_widgets.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -288,6 +289,7 @@ class _ResultScreenState extends State<ResultScreen> {
           const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
               style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
         ],
+        if (coach && !a.remote && !demo) _typeChips(),
         if (demo) _demoCard(),
         if (widget.review) _reviewPanel() else if (dirty && !demo) ...[
           const SizedBox(height: 12),
@@ -418,6 +420,30 @@ class _ResultScreenState extends State<ResultScreen> {
         const SizedBox(height: 4),
         const Text('At 240 fps one frame is about 4 ms. Not saved to your squad or sessions.',
             style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+      ]),
+    );
+  }
+
+  /// Tag the delivery type, for the bowler's screening set (F1).
+  Widget _typeChips() {
+    final style = Store.instance.bowler(a.bowlerId)?.style ?? Style.pace;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Eyebrow('Delivery type'),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 6, children: [
+          for (final t in deliveryTypes[style]!)
+            ChoiceChip(
+              label: Text(t),
+              selected: a.deliveryType == t,
+              onSelected: (on) async {
+                setState(() => a.json['deliveryType'] = on ? t : null);
+                await a.save();
+                await Store.instance.detailsChanged(a);
+              },
+            ),
+        ]),
       ]),
     );
   }

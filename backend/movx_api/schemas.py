@@ -86,6 +86,12 @@ class BowlerIn(Camel):
     consent: bool = False
     consent_at: datetime | None = None
     notes: str = Field(default="", max_length=2000)
+    # 1.15: the consent record (FR-M10-02). Older phones send none and get the defaults.
+    consent_by: Literal["bowler", "guardian"] = "bowler"
+    guardian_name: str = Field(default="", max_length=120)
+    child_agrees: bool | None = None
+    consent_research: bool = False
+    consent_reviewed_at: datetime | None = None
 
 
 class BowlerOut(BowlerIn):
@@ -163,6 +169,7 @@ class DeliveryIn(Camel):
     policy_version: int | None = None
     models: dict[str, str] | None = None
     measurement: MeasurementIn | None = None
+    delivery_type: str | None = Field(default=None, max_length=40)  # 1.15
 
     @field_validator("keypoints")
     @classmethod
@@ -228,6 +235,8 @@ class DeliverySummary(Camel):
     policy_version: int | None = None
     app_version: str = ""
     measurement: dict | None = None
+    delivery_type: str | None = None
+    frames_deleted: bool = False
 
 
 class DeliveryOut(DeliverySummary):
@@ -262,6 +271,9 @@ class ScreeningSettings(Camel):
     max_jump: float = Field(default=30, ge=5, le=90)
     band_frames: int = Field(default=1, ge=0, le=5)
     visual_only: bool = False
+    # 1.15: delivery-window frames are deleted this many days after recording; keypoints and the measurement
+    # stay (FR-M10-05). 0 keeps them.
+    frame_days: int = Field(default=0, ge=0, le=3650)
 
 
 class CountItem(Camel):
