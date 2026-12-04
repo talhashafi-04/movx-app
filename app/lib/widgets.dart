@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'elbow.dart';
-import 'measurement.dart';
 import 'pipeline.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -368,14 +367,14 @@ class ExtensionTag extends StatelessWidget {
     }
     if (inline) {
       return Text('${m?.measured == true ? '${m!.value!.toStringAsFixed(1)}° · ' : ''}${m?.verdict.label ?? 'Not measured'}',
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: m?.verdict == Verdict.lookCloser ? C.ochre : C.ink900));
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: m?.verdict.reaches == true ? C.ochre : C.ink900));
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.end, mainAxisSize: MainAxisSize.min, children: [
       Text(m?.measured == true ? '${m!.value!.toStringAsFixed(1)}°' : '–',
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: C.ink900)),
       const SizedBox(height: 2),
       Text(m?.verdict.label ?? 'Not measured',
-          style: TextStyle(fontSize: 11, color: m?.verdict == Verdict.lookCloser ? C.ochre : C.ink500)),
+          style: TextStyle(fontSize: 11, color: m?.verdict.reaches == true ? C.ochre : C.ink500)),
     ]);
   }
 }

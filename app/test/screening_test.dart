@@ -37,7 +37,7 @@ void main() {
   test('F1: the bowler-level answer counts deliveries reaching the line, same pose model only', () {
     final set = ScreeningSet.of([
       d('a', 6, type: 'Stock'), d('b', 9, type: 'Stock'), d('c', 14, verdict: 'lookCloser', type: 'Bouncer'),
-      d('d', 18, verdict: 'lookCloser'), d('e', null), d('f', 5), d('g', 7), d('old', 30, verdict: 'lookCloser', model: 'other'),
+      d('d', 18, verdict: 'aboveLine'), d('e', null), d('f', 5), d('g', 7), d('old', 30, verdict: 'lookCloser', model: 'other'),
     ]);
     expect(set.measured.length, 6);
     expect(set.complete, isTrue);

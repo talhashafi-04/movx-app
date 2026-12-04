@@ -404,7 +404,7 @@ class _ExtensionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final visualOnly = Store.instance.settings.visualOnly && coach;
-    final tone = switch (m.verdict) { Verdict.clear => C.ink900, Verdict.lookCloser => C.ochre, Verdict.cantTell => C.ink700 };
+    final tone = switch (m.verdict) { Verdict.clear => C.ink900, Verdict.lookCloser || Verdict.aboveLine => C.ochre, Verdict.cantTell => C.ink700 };
     return Container(
       margin: const EdgeInsets.only(top: 14),
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),

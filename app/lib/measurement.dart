@@ -10,14 +10,21 @@ enum Verdict {
   /// The whole error band is below the 15° line.
   clear('Clear', 'The whole error band is below the 15° screening line.'),
 
-  /// The band reaches or crosses the line: worth a closer look, and a lab test if it repeats.
-  lookCloser('Look closer', 'The error band reaches the 15° screening line.'),
+  /// The estimate is below the line but its band reaches it: worth a closer look.
+  lookCloser('Look closer', 'The estimate is below the 15° screening line, but its error band reaches it.'),
+
+  /// The estimate itself is at or over the line (Talha, 2026-12-04): still a screening estimate, not a
+  /// ruling, and worth a lab test if it repeats.
+  aboveLine('Above the line', 'The estimate is at or over the 15° screening line. This is a screening estimate, not a ruling.'),
 
   /// The arm couldn't be measured on this clip, or the error band is too wide to call.
   cantTell("Can't tell", "The bowling arm couldn't be measured on this clip, or the estimate is too uncertain.");
 
   const Verdict(this.label, this.meaning);
   final String label, meaning;
+
+  /// Counted as reaching the 15° line in the screening set and on Home.
+  bool get reaches => this == lookCloser || this == aboveLine;
 }
 
 /// One delivery's 2D elbow extension, stored with the delivery (FR-M4-05, A4) so lists, trends, compare,
@@ -29,7 +36,7 @@ class Measurement {
   static const method2d = '2d';
 
   /// Bump when the measurement code changes, so stored measurements are recomputed.
-  static const algorithm = 'elbow-2d-3'; // 3: band wider than maxBand -> Can't tell
+  static const algorithm = 'elbow-2d-4'; // 3: band wider than maxBand -> Can't tell; 4: Above the line
 
   String get deliveryId => json['deliveryId'] as String;
   int get ah => json['ah'] as int;
@@ -90,9 +97,11 @@ class Measurement {
     final tooWide = width > p.maxBand;
     final verdict = !x.measured || tooWide
         ? Verdict.cantTell
-        : hi! < Elbow.reference
-            ? Verdict.clear
-            : Verdict.lookCloser;
+        : x.value! >= Elbow.reference
+            ? Verdict.aboveLine
+            : hi! < Elbow.reference
+                ? Verdict.clear
+                : Verdict.lookCloser;
     final models = a.json['models'] as Map?;
     return Measurement({
       'deliveryId': a.id,

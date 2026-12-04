@@ -45,6 +45,15 @@ void main() {
     expect(m.fits(a), isTrue);
   });
 
+  test('an estimate at or over 15 is Above the line, not Look closer', () {
+    final a = withAngles([175, 165, 160, 150, 155, 160, 168, 170, 171], ah: 2, br: 7);
+    final m = Measurement.of(a, policy: policy);
+    expect(m.value, closeTo(18, 1e-6));
+    expect(m.verdict, Verdict.aboveLine);
+    expect(m.verdict.reaches, isTrue);
+    expect(Verdict.clear.reaches, isFalse);
+  });
+
   test('FR-M5-06: a band wider than maxBand is cant tell, too uncertain', () {
     final a = withAngles([175, 165, 160, 158, 161, 166, 170, 178, 179], ah: 2, br: 7);
     final m = Measurement.of(a, policy: ScreeningSettings()..maxBand = 10); // the band is 12 wide

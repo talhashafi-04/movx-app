@@ -1,4 +1,3 @@
-import 'measurement.dart';
 import 'pipeline.dart';
 import 'store.dart';
 
@@ -39,7 +38,7 @@ class ScreeningSet {
         withValue.where((a) => a.unconfirmed).toList(), model, same.length - latest.length);
   }
 
-  int get reach => measured.where((a) => a.measurement!.verdict == Verdict.lookCloser).length;
+  int get reach => measured.where((a) => a.measurement!.verdict.reaches).length;
 
   /// Couldn't be measured at all (Can't tell without a value), not counting [unconfirmed].
   int get unmeasured => all.length - measured.length - unconfirmed.length;

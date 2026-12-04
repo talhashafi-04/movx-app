@@ -68,7 +68,7 @@ def overview(db: DB, admin: AdminUser):
         bins=[CountItem(label=b.capitalize(), count=count(Delivery.bin == b)) for b in ("clean", "degraded", "reject")]
         + [CountItem(label="Not reviewed", count=count(Delivery.bin.is_(None)))],
         verdicts=[CountItem(label=label, count=db.scalar(select(func.count()).select_from(Measurement).where(Measurement.verdict == v)) or 0)
-                  for v, label in (("clear", "Clear"), ("lookCloser", "Look closer"), ("cantTell", "Can't tell"))]
+                  for v, label in (("clear", "Clear"), ("lookCloser", "Look closer"), ("aboveLine", "Above the line"), ("cantTell", "Can't tell"))]
         + [CountItem(label="Not measured yet", count=count(~Delivery.measurement.has()))],
         attempts=db.scalar(select(func.count()).select_from(Attempt)) or 0,
         attempt_reasons=[CountItem(label=c, count=n) for c, n in db.execute(

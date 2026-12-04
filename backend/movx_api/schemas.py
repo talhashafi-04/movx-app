@@ -129,7 +129,7 @@ class MeasurementIn(BaseModel):
     value: float | None = None
     bandLo: float | None = None
     bandHi: float | None = None
-    verdict: Literal["clear", "lookCloser", "cantTell"]
+    verdict: Literal["clear", "lookCloser", "aboveLine", "cantTell"]  # aboveLine from 1.17.2
     poseModel: str = Field(default="", max_length=120)
 
 

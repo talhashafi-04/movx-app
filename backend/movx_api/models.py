@@ -247,7 +247,7 @@ class Measurement(Base):
     value: Mapped[float | None] = mapped_column(Float)
     band_lo: Mapped[float | None] = mapped_column(Float)
     band_hi: Mapped[float | None] = mapped_column(Float)
-    verdict: Mapped[str] = mapped_column(String(16))  # clear | lookCloser | cantTell
+    verdict: Mapped[str] = mapped_column(String(16))  # clear | lookCloser | aboveLine | cantTell
     pose_model: Mapped[str] = mapped_column(String(120), default="")
     data: Mapped[dict] = mapped_column(JsonType)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)

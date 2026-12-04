@@ -6,7 +6,6 @@ import '../pipeline.dart';
 import '../brand.dart';
 import '../role_widgets.dart';
 import '../store.dart';
-import '../measurement.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'analyze.dart';
@@ -101,7 +100,7 @@ class _Today extends StatelessWidget {
     final now = DateTime.now();
     final today = all.where((a) => a.createdAt.year == now.year && a.createdAt.month == now.month && a.createdAt.day == now.day).toList();
     final hidden = Store.instance.settings.visualOnly;
-    final reach = today.where((a) => a.measurement?.verdict == Verdict.lookCloser).length;
+    final reach = today.where((a) => a.measurement?.verdict.reaches ?? false).length;
     final check = today.where((a) => a.needsCheck && !a.corrected && !a.reviewed).length;
     final open = Store.instance.openSession;
     return Container(
