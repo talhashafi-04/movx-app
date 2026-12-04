@@ -22,6 +22,18 @@ abstract class LocalDb {
   /// Replaces the squad and sessions in one go.
   Future<void> saveSquad(List<Map<String, dynamic>> bowlers, List<Map<String, dynamic>> sessions);
 
+  /// Row-level writes (A15): one bowler or session ([table] 'bowlers' or 'sessions') is upserted, or deleted
+  /// when [json] is null, and the outbox is written in the same transaction, so a change is never saved
+  /// without its sync record or the other way round.
+  Future<void> putSquadRow(String table, String id, Map<String, dynamic>? json, {List<Map<String, dynamic>>? outbox}) async {
+    final bs = await bowlers(), ss = await sessions();
+    final list = table == 'bowlers' ? bs : ss;
+    list.removeWhere((x) => x['id'] == id);
+    if (json != null) list.add(json);
+    await saveSquad(bs, ss);
+    if (outbox != null) await saveOutbox(outbox);
+  }
+
   Future<List<Map<String, dynamic>>> outbox();
   Future<void> saveOutbox(List<Map<String, dynamic>> ops);
 

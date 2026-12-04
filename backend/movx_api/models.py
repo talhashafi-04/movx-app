@@ -69,7 +69,9 @@ class Bowler(Base):
     consent_reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, index=True)
+    # 1.16 (revision 0006): bumped on every change; a phone sends it back as If-Match so a stale write gets 409.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     coach: Mapped[User] = relationship()
 
@@ -84,7 +86,9 @@ class NetSession(Base):
     location: Mapped[str] = mapped_column(String(160), default="")
     camera: Mapped[str] = mapped_column(String(160), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, index=True)
+    # 1.16 (revision 0006): bumped on every change; a phone sends it back as If-Match so a stale write gets 409.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
 
 class Delivery(Base):
@@ -119,7 +123,9 @@ class Delivery(Base):
     pass1_ms: Mapped[int] = mapped_column(Integer, default=0)
     pass2_ms: Mapped[int] = mapped_column(Integer, default=0)
     app_version: Mapped[str] = mapped_column(String(40), default="")
-    keypoints: Mapped[list] = mapped_column(JsonType)
+    # Before 1.16 the window keypoints lived here; new rows keep them in delivery_keypoints (revision 0006) so
+    # lists never load them. The column stays until the contract revision; read through window_keypoints.
+    keypoints: Mapped[list | None] = mapped_column(JsonType)
     # 1.13 (revision 0002): capture and provenance. Null on rows from older phones (240 fps was assumed).
     capture_fps: Mapped[float | None] = mapped_column(Float)
     play_fps: Mapped[float | None] = mapped_column(Float)
@@ -138,14 +144,25 @@ class Delivery(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now, index=True)
+    # 1.16 (revision 0006): bumped on every change; a phone sends it back as If-Match so a stale write gets 409.
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
 
     bowler: Mapped[Bowler] = relationship()
     coach: Mapped[User] = relationship(foreign_keys=[coach_id])
     reviewer: Mapped[User | None] = relationship(foreign_keys=[reviewed_by])
     measurement: Mapped["Measurement | None"] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    kp: Mapped["DeliveryKeypoints | None"] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    marks: Mapped[list["EventMark"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                    order_by="EventMark.id")
+    reviews: Mapped[list["Review"]] = relationship(cascade="all, delete-orphan", passive_deletes=True,
+                                                   order_by="Review.id")
 
     __table_args__ = (Index("ix_deliveries_coach_recorded", "coach_id", "recorded_at"),)
+
+    @property
+    def window_keypoints(self) -> list:
+        return self.kp.keypoints if self.kp is not None else (self.keypoints or [])
 
     @property
     def final_ah(self) -> int:
@@ -163,6 +180,44 @@ class Delivery(Base):
             or self.ah_spread > self.max_spread
             or self.br_spread > self.max_spread
         )
+
+
+class DeliveryKeypoints(Base):
+    """The delivery window's 2D keypoints (frames x 17 x (x, y, conf)), apart from the delivery row (1.16)."""
+
+    __tablename__ = "delivery_keypoints"
+
+    delivery_id: Mapped[str] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), primary_key=True)
+    keypoints: Mapped[list] = mapped_column(JsonType)
+
+
+class EventMark(Base):
+    """Every AH or BR frame anyone set for a delivery, oldest first (1.16, revision 0004): the model's pick,
+    each coach correction and each admin label. The newest mark of the highest source is the one in use."""
+
+    __tablename__ = "event_marks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    delivery_id: Mapped[str] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), index=True)
+    event: Mapped[str] = mapped_column(String(2))  # ah | br
+    source: Mapped[str] = mapped_column(String(8))  # model | coach | admin
+    frame: Mapped[int | None] = mapped_column(Integer)  # null: a coach cleared the correction
+    by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Review(Base):
+    """One admin review of a delivery (1.16, revision 0005). The latest one is copied onto the delivery row."""
+
+    __tablename__ = "reviews"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    delivery_id: Mapped[str] = mapped_column(ForeignKey("deliveries.id", ondelete="CASCADE"), index=True)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    ah: Mapped[int] = mapped_column(Integer)
+    br: Mapped[int] = mapped_column(Integer)
+    bin: Mapped[str] = mapped_column(String(16))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Measurement(Base):

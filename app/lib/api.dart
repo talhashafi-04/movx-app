@@ -6,18 +6,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'errors.dart';
+
+export 'errors.dart';
 
 /// A request the server refused, with its plain-language reason.
-class ApiException implements Exception {
-  ApiException(this.status, this.message);
-  final int status;
-  final String message;
-
-  /// The server could not be reached at all (no network, wrong address, server down).
-  bool get offline => status == 0;
-  @override
-  String toString() => message;
-}
 
 /// The movx API (backend/): accounts, squad, sessions, synced deliveries, review and settings.
 /// Tokens live in the phone's secure storage (Android Keystore). Access tokens refresh themselves.
@@ -31,6 +24,9 @@ class Api {
   final _secure = const FlutterSecureStorage();
   final _client = http.Client();
   String server = defaultServer;
+
+  /// Sent as X-Movx-App on every request, so a team server can ask old phones to update (426, FR-M6-09).
+  String appVersion = '';
   String? _access, _refresh;
   Future<bool>? _refreshing;
 
@@ -79,10 +75,20 @@ class Api {
     return Uri.parse('$server/api/v1$path').replace(queryParameters: q);
   }
 
+  static ApiException _error(http.Response r) {
+    String? code;
+    try {
+      final d = (jsonDecode(r.body) as Map)['detail'];
+      if (d is Map) code = d['code'] as String?;
+    } catch (_) {}
+    return ApiException(r.statusCode, _reason(r), code: code);
+  }
+
   static String _reason(http.Response r) {
     try {
       final d = (jsonDecode(r.body) as Map)['detail'];
       if (d is String) return d;
+      if (d is Map && d['message'] is String) return d['message'] as String;
       if (d is List && d.isNotEmpty) {
         final first = d.first as Map;
         final field = (first['loc'] as List?)?.last;
@@ -93,9 +99,18 @@ class Api {
   }
 
   Future<http.Response> _send(String method, String path,
-      {Object? json, Uint8List? bytes, String? contentType, Map<String, String>? query, bool auth = true, bool retried = false}) async {
+      {Object? json,
+      Uint8List? bytes,
+      String? contentType,
+      Map<String, String>? query,
+      int? ifMatch,
+      bool auth = true,
+      bool retried = false}) async {
     final req = http.Request(method, _u(path, query));
     if (auth) req.headers.addAll(authHeaders);
+    if (appVersion.isNotEmpty) req.headers['x-movx-app'] = appVersion;
+    // The row version this phone last saw: the server answers 409 if another phone changed it since (A17).
+    if (ifMatch != null) req.headers['if-match'] = '"$ifMatch"';
     if (json != null) {
       req.headers['content-type'] = 'application/json';
       req.body = jsonEncode(json);
@@ -116,9 +131,10 @@ class Api {
               : "Can't reach the movx server. Check the connection.");
     }
     if (r.statusCode == 401 && auth && !retried && _refresh != null && await _refreshTokens()) {
-      return _send(method, path, json: json, bytes: bytes, contentType: contentType, query: query, auth: auth, retried: true);
+      return _send(method, path,
+          json: json, bytes: bytes, contentType: contentType, query: query, ifMatch: ifMatch, auth: auth, retried: true);
     }
-    if (r.statusCode >= 400) throw ApiException(r.statusCode, _reason(r));
+    if (r.statusCode >= 400) throw _error(r);
     return r;
   }
 
@@ -143,8 +159,9 @@ class Api {
         }
       }();
 
-  Future<dynamic> _json(String method, String path, {Object? json, Map<String, String>? query, bool auth = true}) async {
-    final r = await _send(method, path, json: json, query: query, auth: auth);
+  Future<dynamic> _json(String method, String path,
+      {Object? json, Map<String, String>? query, int? ifMatch, bool auth = true}) async {
+    final r = await _send(method, path, json: json, query: query, ifMatch: ifMatch, auth: auth);
     return r.body.isEmpty ? null : jsonDecode(r.body);
   }
 
@@ -175,11 +192,18 @@ class Api {
 
   // ---- squad and sessions
 
-  Future<List<Map<String, dynamic>>> bowlers() async => (await _json('GET', '/bowlers') as List).cast<Map<String, dynamic>>();
-  Future<void> putBowler(String id, Map<String, dynamic> body) => _json('PUT', '/bowlers/$id', json: body);
+  /// [since]: only rows changed after this server time (ms), for a delta pull (FR-M11-08).
+  Future<List<Map<String, dynamic>>> bowlers({int? since}) async =>
+      (await _json('GET', '/bowlers', query: {'updatedSince': ?since?.toString()}) as List).cast<Map<String, dynamic>>();
+
+  /// Returns the saved row, whose `version` the next change sends back as [ifMatch].
+  Future<Map<String, dynamic>> putBowler(String id, Map<String, dynamic> body, {int? ifMatch}) async =>
+      await _json('PUT', '/bowlers/$id', json: body, ifMatch: ifMatch) as Map<String, dynamic>;
   Future<void> deleteBowler(String id) => _json('DELETE', '/bowlers/$id');
-  Future<List<Map<String, dynamic>>> sessions() async => (await _json('GET', '/sessions') as List).cast<Map<String, dynamic>>();
-  Future<void> putSession(String id, Map<String, dynamic> body) => _json('PUT', '/sessions/$id', json: body);
+  Future<List<Map<String, dynamic>>> sessions({int? since}) async =>
+      (await _json('GET', '/sessions', query: {'updatedSince': ?since?.toString()}) as List).cast<Map<String, dynamic>>();
+  Future<Map<String, dynamic>> putSession(String id, Map<String, dynamic> body, {int? ifMatch}) async =>
+      await _json('PUT', '/sessions/$id', json: body, ifMatch: ifMatch) as Map<String, dynamic>;
   Future<void> deleteSession(String id) => _json('DELETE', '/sessions/$id');
 
   // ---- deliveries
@@ -193,10 +217,12 @@ class Api {
       }) as List)
           .cast<Map<String, dynamic>>();
   Future<Map<String, dynamic>> delivery(String id) async => await _json('GET', '/deliveries/$id') as Map<String, dynamic>;
-  Future<void> putDelivery(String id, Map<String, dynamic> body) => _json('PUT', '/deliveries/$id', json: body);
+  Future<Map<String, dynamic>> putDelivery(String id, Map<String, dynamic> body, {int? ifMatch}) async =>
+      await _json('PUT', '/deliveries/$id', json: body, ifMatch: ifMatch) as Map<String, dynamic>;
   Future<void> putFrames(String id, Uint8List zip) => _send('PUT', '/deliveries/$id/frames', bytes: zip, contentType: 'application/zip');
-  Future<void> correct(String id, int? ah, int? br, {Map<String, dynamic>? measurement}) => _json('PATCH',
-      '/deliveries/$id/correction', json: {'correctedAh': ah, 'correctedBr': br, 'measurement': ?measurement});
+  Future<Map<String, dynamic>> correct(String id, int? ah, int? br, {Map<String, dynamic>? measurement, int? ifMatch}) async =>
+      await _json('PATCH', '/deliveries/$id/correction',
+          json: {'correctedAh': ah, 'correctedBr': br, 'measurement': ?measurement}, ifMatch: ifMatch) as Map<String, dynamic>;
 
   /// A rejected or failed run, without frames (FR-M5-04). Safe to retry.
   Future<void> putAttempt(String id, Map<String, dynamic> body) => _json('PUT', '/attempts/$id', json: body);

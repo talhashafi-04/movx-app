@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-import '../api.dart';
 import '../demo.dart';
 import '../elbow.dart';
 import '../elbow_curve.dart';
@@ -269,8 +268,8 @@ class _ResultScreenState extends State<ResultScreen> {
         ]),
         const SizedBox(height: 4),
         Text(dateLabel(a.createdAt), style: const TextStyle(color: C.ink500, fontSize: 12)),
-        _extensionCard(Elbow.measure(a, ah, br, maxJump: Store.instance.settings.maxJump),
-            Measurement.of(a, ah: ah, br: br)),
+        _ExtensionCard(a, Elbow.measure(a, ah, br, maxJump: Store.instance.settings.maxJump),
+            Measurement.of(a, ah: ah, br: br), coach: coach),
         const SizedBox(height: 16),
         Row(children: [
           Expanded(child: _event('Arm horizontal', 'AH', ah, a.ahConfident, (v) => setState(() => ah = v))),
@@ -290,7 +289,7 @@ class _ResultScreenState extends State<ResultScreen> {
               style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
         ],
         if (coach && !a.remote && !demo) _typeChips(),
-        if (demo) _demoCard(),
+        if (demo) _DemoCard(a),
         if (widget.review) _reviewPanel() else if (dirty && !demo) ...[
           const SizedBox(height: 12),
           FilledButton(onPressed: _save, child: const Text('Save correction')),
@@ -313,113 +312,6 @@ class _ResultScreenState extends State<ResultScreen> {
           child: const Text('Technical details'),
         ),
         const SizedBox(height: 12),
-      ]),
-    );
-  }
-
-  /// The headline: the stored 2D measurement with its error band and verdict words (FR-M4-02, FR-M5-06).
-  /// Neutral words and no tick: this is a screening estimate, not a legality pass (UX4).
-  Widget _extensionCard(Extension x, Measurement m) {
-    final visualOnly = Store.instance.settings.visualOnly && coach;
-    final tone = switch (m.verdict) { Verdict.clear => C.ink900, Verdict.lookCloser => C.ochre, Verdict.cantTell => C.ink700 };
-    return Container(
-      margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Eyebrow('Elbow extension'),
-        const SizedBox(height: 4),
-        if (visualOnly) ...[
-          const Text('Look at the frames and the angle curve below. Your academy shows no number or verdict on the phone.',
-              style: TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
-        ] else if (m.measured) ...[
-          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${m.value!.toStringAsFixed(1)}°',
-                style: const TextStyle(fontSize: 40, height: 1.0, fontWeight: FontWeight.w800, color: C.ink900)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(m.verdict.label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tone)),
-              ),
-            ),
-          ]),
-          if (m.bandLo != null && m.bandHi != null && m.bandHi! - m.bandLo! >= 0.05)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text('Likely between ${m.bandLo!.toStringAsFixed(1)}° and ${m.bandHi!.toStringAsFixed(1)}° if AH or BR is a frame off.',
-                  style: const TextStyle(fontSize: 12.5, color: C.ink900, height: 1.4)),
-            ),
-          const SizedBox(height: 6),
-          Text(
-              '${m.verdict.meaning} The elbow was most bent at ${x.thetaMin!.round()}° and straightened to ${x.thetaBr!.round()}° '
-              'at release. A 2D estimate from one side-on camera, for screening only: not an ICC ruling.',
-              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
-          if (a.needsCheck && !a.corrected && !a.reviewed)
-            const Padding(
-              padding: EdgeInsets.only(top: 4),
-              child: Text('AH or BR is marked "Check", so confirm those frames before trusting this number.',
-                  style: TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4)),
-            ),
-        ] else ...[
-          Text(Verdict.cantTell.label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.ochre)),
-          const SizedBox(height: 4),
-          Text('${m.problem ?? x.problem} Check AH and BR below, or record the delivery again.',
-              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
-        ],
-        const SizedBox(height: 10),
-        ElbowCurve(x, showReference: !visualOnly),
-        Text(
-            visualOnly
-                ? 'Elbow angle per frame (180° = straight). Shaded: AH to BR.'
-                : 'Elbow angle per frame (180° = straight). Shaded: AH to BR. Dashed: 15° above the most bent point.',
-            style: const TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
-      ]),
-    );
-  }
-
-  /// The demo clip's hand labels next to what the pipeline found, so the run can be checked on the spot.
-  Widget _demoCard() {
-    final d = a.json['demo'] as Map<String, dynamic>;
-    final lah = d['ah'] as int, lbr = d['br'] as int;
-    String off(int found, int label) {
-      final n = found - label;
-      return n == 0 ? 'exact' : '${n.abs()} frame${n.abs() == 1 ? '' : 's'} ${n > 0 ? 'late' : 'early'}';
-    }
-
-    Widget row(String k, int found, int label) => Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(children: [
-            SizedBox(width: 120, child: Text(k, style: const TextStyle(fontSize: 13, color: C.ink700))),
-            Expanded(
-                child: Text('labelled $label, found $found (${off(found, label)})',
-                    style: const TextStyle(fontSize: 13, color: C.ink900, fontFamily: 'monospace'))),
-          ]),
-        );
-    return Container(
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        const Text('Demo clip, known answer', style: TextStyle(fontWeight: FontWeight.w600, color: C.ink900)),
-        const SizedBox(height: 4),
-        Text('Test-set delivery (${d['clip']}), never used in training. Frames labelled by hand at 240 fps.',
-            style: const TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
-        const SizedBox(height: 8),
-        row('Arm horizontal', a.detectedAh, lah),
-        row('Ball release', a.detectedBr, lbr),
-        Builder(builder: (_) {
-          final atLabels = Elbow.measure(a, lah, lbr), atFound = Elbow.measure(a, a.detectedAh, a.detectedBr);
-          String v(Extension x) => x.measured ? '${x.value!.toStringAsFixed(1)}°' : 'n/a';
-          return Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text('Extension at the labelled frames ${v(atLabels)}, at the frames found ${v(atFound)}.',
-                style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
-          );
-        }),
-        const SizedBox(height: 4),
-        const Text('At 240 fps one frame is about 4 ms. Not saved to your squad or sessions.',
-            style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
       ]),
     );
   }
@@ -490,6 +382,130 @@ class _ResultScreenState extends State<ResultScreen> {
       ]),
     ]);
   }
+}
+
+class _ExtensionCard extends StatelessWidget {
+  const _ExtensionCard(this.a, this.x, this.m, {required this.coach});
+  final Analysis a;
+  final Extension x;
+  final Measurement m;
+  final bool coach;
+
+  /// The headline: the stored 2D measurement with its error band and verdict words (FR-M4-02, FR-M5-06).
+  /// Neutral words and no tick: this is a screening estimate, not a legality pass (UX4).
+  @override
+  Widget build(BuildContext context) {
+    final visualOnly = Store.instance.settings.visualOnly && coach;
+    final tone = switch (m.verdict) { Verdict.clear => C.ink900, Verdict.lookCloser => C.ochre, Verdict.cantTell => C.ink700 };
+    return Container(
+      margin: const EdgeInsets.only(top: 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Eyebrow('Elbow extension'),
+        const SizedBox(height: 4),
+        if (visualOnly) ...[
+          const Text('Look at the frames and the angle curve below. Your academy shows no number or verdict on the phone.',
+              style: TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+        ] else if (m.measured) ...[
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Text('${m.value!.toStringAsFixed(1)}°',
+                style: const TextStyle(fontSize: 40, height: 1.0, fontWeight: FontWeight.w800, color: C.ink900)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(m.verdict.label, style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: tone)),
+              ),
+            ),
+          ]),
+          if (m.bandLo != null && m.bandHi != null && m.bandHi! - m.bandLo! >= 0.05)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('Likely between ${m.bandLo!.toStringAsFixed(1)}° and ${m.bandHi!.toStringAsFixed(1)}° if AH or BR is a frame off.',
+                  style: const TextStyle(fontSize: 12.5, color: C.ink900, height: 1.4)),
+            ),
+          const SizedBox(height: 6),
+          Text(
+              '${m.verdict.meaning} The elbow was most bent at ${x.thetaMin!.round()}° and straightened to ${x.thetaBr!.round()}° '
+              'at release. A 2D estimate from one side-on camera, for screening only: not an ICC ruling.',
+              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+          if (a.needsCheck && !a.corrected && !a.reviewed)
+            const Padding(
+              padding: EdgeInsets.only(top: 4),
+              child: Text('AH or BR is marked "Check", so confirm those frames before trusting this number.',
+                  style: TextStyle(fontSize: 12.5, color: C.ochre, height: 1.4)),
+            ),
+        ] else ...[
+          Text(Verdict.cantTell.label, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: C.ochre)),
+          const SizedBox(height: 4),
+          Text('${m.problem ?? x.problem} Check AH and BR below, or record the delivery again.',
+              style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+        ],
+        const SizedBox(height: 10),
+        ElbowCurve(x, showReference: !visualOnly),
+        Text(
+            visualOnly
+                ? 'Elbow angle per frame (180° = straight). Shaded: AH to BR.'
+                : 'Elbow angle per frame (180° = straight). Shaded: AH to BR. Dashed: 15° above the most bent point.',
+            style: const TextStyle(fontSize: 11, color: C.ink500, height: 1.35)),
+      ]),
+    );
+  }
+
+}
+
+class _DemoCard extends StatelessWidget {
+  const _DemoCard(this.a);
+  final Analysis a;
+
+  /// The demo clip's hand labels next to what the pipeline found, so the run can be checked on the spot.
+  @override
+  Widget build(BuildContext context) {
+    final d = a.json['demo'] as Map<String, dynamic>;
+    final lah = d['ah'] as int, lbr = d['br'] as int;
+    String off(int found, int label) {
+      final n = found - label;
+      return n == 0 ? 'exact' : '${n.abs()} frame${n.abs() == 1 ? '' : 's'} ${n > 0 ? 'late' : 'early'}';
+    }
+
+    Widget row(String k, int found, int label) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(children: [
+            SizedBox(width: 120, child: Text(k, style: const TextStyle(fontSize: 13, color: C.ink700))),
+            Expanded(
+                child: Text('labelled $label, found $found (${off(found, label)})',
+                    style: const TextStyle(fontSize: 13, color: C.ink900, fontFamily: 'monospace'))),
+          ]),
+        );
+    return Container(
+      margin: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: C.paper300)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('Demo clip, known answer', style: TextStyle(fontWeight: FontWeight.w600, color: C.ink900)),
+        const SizedBox(height: 4),
+        Text('Test-set delivery (${d['clip']}), never used in training. Frames labelled by hand at 240 fps.',
+            style: const TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+        const SizedBox(height: 8),
+        row('Arm horizontal', a.detectedAh, lah),
+        row('Ball release', a.detectedBr, lbr),
+        Builder(builder: (_) {
+          final atLabels = Elbow.measure(a, lah, lbr), atFound = Elbow.measure(a, a.detectedAh, a.detectedBr);
+          String v(Extension x) => x.measured ? '${x.value!.toStringAsFixed(1)}°' : 'n/a';
+          return Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text('Extension at the labelled frames ${v(atLabels)}, at the frames found ${v(atFound)}.',
+                style: const TextStyle(fontSize: 12.5, color: C.ink700, height: 1.4)),
+          );
+        }),
+        const SizedBox(height: 4),
+        const Text('At 240 fps one frame is about 4 ms. Not saved to your squad or sessions.',
+            style: TextStyle(fontSize: 12, color: C.ink500, height: 1.4)),
+      ]),
+    );
+  }
+
 }
 
 /// The numbers behind one result, for the team and testers. Kept off the result page.

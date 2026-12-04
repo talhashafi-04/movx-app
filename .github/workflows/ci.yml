@@ -1,5 +1,5 @@
-# Every push and pull request: Flutter analyze and tests, the Kotlin pipeline's unit tests
-# (including the Python parity fixtures in ParityTest.kt), and the team server's tests (A20, NFR-T2).
+# Every push and pull request: Flutter analyze and tests, the Kotlin pipeline's unit tests, the team server's
+# tests (A20, NFR-T2), and the parity fixtures shared by Kotlin, Dart and the Python dev server.
 name: CI
 
 on:
@@ -59,3 +59,18 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+
+  parity:
+    # The Python dev server's features, TCN and elbow angle must still produce the committed fixtures that
+    # ParityTest.kt and elbow_test.dart check the app against (A12, A21, NFR-R6).
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.5.2 opencv-python-headless==5.0.0.93
+      - run: python make_parity_fixtures.py --check

@@ -14,6 +14,14 @@ from .routers import admin, attempts, auth, deliveries, squad, users
 log = logging.getLogger("movx_api")
 
 
+def _version(v: str) -> tuple[int, ...]:
+    """'1.16.0+16' -> (1, 16, 0); '' or junk -> ()."""
+    try:
+        return tuple(int(p) for p in v.split("+")[0].strip().split(".") if p != "")
+    except ValueError:
+        return ()
+
+
 def create_app() -> FastAPI:
     s = get_settings()
     app = FastAPI(
@@ -25,7 +33,20 @@ def create_app() -> FastAPI:
     )
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=s.cors_origins, allow_methods=["*"],
-                           allow_headers=["Authorization", "Content-Type"])
+                           allow_headers=["Authorization", "Content-Type", "If-Match", "X-Movx-App"],
+                           expose_headers=["ETag"])
+
+    @app.middleware("http")
+    async def app_version_gate(request: Request, call_next):
+        need = _version(s.min_app_version)
+        if need and request.url.path.startswith("/api/") and request.method != "OPTIONS":
+            have = _version(request.headers.get("x-movx-app", ""))
+            if have < need:
+                return JSONResponse(
+                    {"detail": {"code": "update_required", "minVersion": s.min_app_version,
+                                "message": f"Update movx to {s.min_app_version} or later to sync with this team server."}},
+                    status_code=426, headers={"Upgrade": "movx/" + s.min_app_version})
+        return await call_next(request)
 
     @app.middleware("http")
     async def headers_and_log(request: Request, call_next):

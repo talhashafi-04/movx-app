@@ -19,6 +19,9 @@ class Settings(BaseSettings):
     # Largest frames upload accepted, in MB. A 150-frame delivery window is usually 5 to 15 MB.
     max_frames_upload_mb: int = 80
     login_attempts_per_minute: int = 10
+    # Phones older than this get 426 on every API call and are told to update (FR-M6-09). Empty: no check.
+    # 1.16+ phones send their version as X-Movx-App; older phones send none, so they count as too old once set.
+    min_app_version: str = ""
     environment: str = "development"  # "production" refuses the default secret
 
     @property

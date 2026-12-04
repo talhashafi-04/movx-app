@@ -1,25 +1,28 @@
-"""Deliveries synced from the phones. The phone runs the analysis; the server keeps the result, the
+"""Deliveries synced from the phones (HTTP only; the rules are in services/deliveries.py). The phone runs the analysis; the server keeps the result, the
 delivery-window keypoints and frames, and the admin's review (dataset label and bin)."""
 
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request, status
+from fastapi import APIRouter, Header, HTTPException, Path, Query, Request, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy import and_, or_, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import joinedload
 
-from .. import audit, media
+from .. import media
 from ..config import get_settings
 from ..deps import DB, AdminUser, CurrentUser
-from ..models import Bowler, Delivery, Measurement, NetSession, User
-from ..schemas import (CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, MeasurementIn, ReviewIn,
-                       ScreeningSettings)
+from ..models import Delivery
+from ..schemas import CorrectionIn, DeliveryIn, DeliveryOut, DeliverySummary, ReviewIn, ScreeningSettings
+from ..services import deliveries
+from ..services.deliveries import need
+from ..services.rows import owned, parse_if_match, since
 from ..settings_store import screening
 
 router = APIRouter(prefix="/deliveries", tags=["deliveries"])
 # Ids are made on the phone. Annotated, so each path parameter gets its own copy of the rule.
 ClientId = Annotated[str, Path(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+IfMatch = Annotated[str | None, Header(alias="If-Match")]
 
 
 def _ms(d: datetime | None) -> int | None:
@@ -45,26 +48,11 @@ def summary(d: Delivery, full: bool = False, policy: ScreeningSettings | None = 
         bin=d.bin, reviewed_at=_ms(d.reviewed_at), reviewed_by=d.reviewer.name if d.reviewer else None,
         fps=d.fps, fps_assumed=d.fps_assumed, capture_fps=d.capture_fps, policy_version=d.policy_version,
         app_version=d.app_version or "", measurement=d.measurement.data if d.measurement else None,
-        delivery_type=d.delivery_type, frames_deleted=d.frames_deleted_at is not None,
+        delivery_type=d.delivery_type, frames_deleted=d.frames_deleted_at is not None, version=d.version or 1,
     )
     if full:
-        return DeliveryOut(keypoints=d.keypoints, **data)
+        return DeliveryOut(keypoints=d.window_keypoints, **data)
     return DeliverySummary(**data)
-
-
-def _get(db: Session, delivery_id: str, user: User, *, write: bool) -> Delivery | None:
-    d = db.get(Delivery, delivery_id)
-    if d is None:
-        return None
-    if d.coach_id != user.id and not (user.role == "admin" and not write):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
-    return d
-
-
-def _need(d: Delivery | None) -> Delivery:
-    if d is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found.")
-    return d
 
 
 def flagged(policy: ScreeningSettings):
@@ -91,6 +79,7 @@ def list_deliveries(
     review: str | None = Query(default=None, pattern="^(flagged|unreviewed|reviewed)$"),
     limit: int = Query(default=200, ge=1, le=1000),
     before: int | None = Query(default=None, description="Only deliveries recorded before this time (ms), for paging"),
+    updated_since: int | None = Query(default=None, alias="updatedSince", description="Only rows changed after this time (ms)"),
 ):
     q = select(Delivery).options(joinedload(Delivery.bowler), joinedload(Delivery.coach), joinedload(Delivery.reviewer),
                                  joinedload(Delivery.measurement))
@@ -108,6 +97,8 @@ def list_deliveries(
         q = q.where(Delivery.reviewed_at.is_(None))
     elif review == "reviewed":
         q = q.where(Delivery.reviewed_at.is_not(None))
+    if updated_since is not None:
+        q = q.where(Delivery.updated_at > since(updated_since))
     if before is not None:
         q = q.where(Delivery.recorded_at < datetime.fromtimestamp(before / 1000, UTC))
     q = q.order_by(Delivery.recorded_at.desc()).limit(limit)
@@ -116,75 +107,26 @@ def list_deliveries(
 
 
 @router.get("/{delivery_id}", response_model=DeliveryOut)
-def get_delivery(db: DB, user: CurrentUser, delivery_id: ClientId):
-    return summary(_need(_get(db, delivery_id, user, write=False)), full=True, policy=screening(db))
+def get_delivery(db: DB, user: CurrentUser, delivery_id: ClientId, response: Response):
+    d = need(owned(db, Delivery, delivery_id, user, write=False))
+    response.headers["ETag"] = f'"{d.version}"'
+    return summary(d, full=True, policy=screening(db))
 
 
 @router.put("/{delivery_id}", response_model=DeliverySummary)
-def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: ClientId):
+def put_delivery(body: DeliveryIn, db: DB, user: CurrentUser, delivery_id: ClientId, response: Response,
+                 if_match: IfMatch = None):
     """The phone uploads a delivery after the coach confirms (FR-M7-02). Safe to retry."""
-    if user.role != "coach":
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only coaches upload deliveries.")
-    bowler = db.get(Bowler, body.bowler_id)
-    if bowler is None or bowler.coach_id != user.id:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Sync the bowler before their deliveries.")
-    if not bowler.consent:
-        raise HTTPException(status.HTTP_409_CONFLICT, "This bowler has no recorded consent, so their deliveries can't be uploaded.")
-    if body.session_id is not None:
-        s = db.get(NetSession, body.session_id)
-        if s is None or s.coach_id != user.id:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Sync the session before its deliveries.")
-    if not (body.window_start <= body.ah <= body.window_end and body.window_start <= body.br <= body.window_end):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "AH and BR must be inside the delivery window.")
-    frames = body.window_end - body.window_start + 1
-    if len(body.keypoints) != frames * 51:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "keypoints don't match the delivery window.")
-    cur = screening(db)
-    values = dict(
-        bowler_id=body.bowler_id, session_id=body.session_id,
-        recorded_at=datetime.fromtimestamp(body.created_at / 1000, UTC), source=body.source,
-        frame_count=body.frame_count, width=body.width, height=body.height, window_start=body.window_start,
-        window_end=body.window_end, ah=body.ah, br=body.br, corrected_ah=body.corrected_ah,
-        corrected_br=body.corrected_br, ah_score=body.ah_score, br_score=body.br_score, ah_spread=body.ah_spread,
-        br_spread=body.br_spread,
-        min_score=body.min_score if body.min_score is not None else cur.min_score,
-        max_spread=body.max_spread if body.max_spread is not None else cur.max_spread,
-        pass2_model=body.pass2_model, accelerator=body.pass2_accelerator, pass1_ms=body.pass1_ms,
-        pass2_ms=body.pass2_ms, app_version=body.app_version, keypoints=body.keypoints,
-        capture_fps=body.capture_fps, play_fps=body.play_fps, fps=body.fps, fps_assumed=body.fps_assumed,
-        duration_ms=body.duration_ms, arm_visibility=body.arm_visibility, policy_version=body.policy_version,
-        models=body.models, delivery_type=body.delivery_type,
-    )
-    d = _get(db, delivery_id, user, write=True)
-    if d is None:
-        d = Delivery(id=delivery_id, coach_id=user.id, **values)
-        db.add(d)
-        audit.record(db, user, "delivery.upload", "delivery", delivery_id)
-    else:
-        for k, v in values.items():
-            setattr(d, k, v)
-    if body.measurement is not None:
-        _put_measurement(db, d, body.measurement)
-    db.commit()
-    return summary(_need(_get(db, delivery_id, user, write=False)), policy=screening(db))
-
-
-def _put_measurement(db: Session, d: Delivery, m: MeasurementIn) -> None:
-    data = m.model_dump()
-    cols = dict(method=m.method, algorithm=m.algorithm, ah=m.ah, br=m.br, value=m.value, band_lo=m.bandLo,
-                band_hi=m.bandHi, verdict=m.verdict, pose_model=m.poseModel, data=data)
-    row = db.get(Measurement, d.id)
-    if row is None:
-        db.add(Measurement(delivery_id=d.id, **cols))
-    else:
-        for k, v in cols.items():
-            setattr(row, k, v)
+    policy = screening(db)
+    d = deliveries.upload(db, user, delivery_id, body, policy, parse_if_match(if_match))
+    response.headers["ETag"] = f'"{d.version}"'
+    return summary(d, policy=policy)
 
 
 @router.put("/{delivery_id}/frames", response_model=DeliverySummary)
 async def put_frames(request: Request, db: DB, user: CurrentUser, delivery_id: ClientId):
     """Body: a zip of the delivery-window JPEGs named 00000.jpg, 00001.jpg, ... (application/zip)."""
-    d = _need(_get(db, delivery_id, user, write=True))
+    need(owned(db, Delivery, delivery_id, user, write=True))
     limit = get_settings().max_frames_upload_mb << 20
     if int(request.headers.get("content-length") or 0) > limit:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Frames upload is too large.")
@@ -193,18 +135,12 @@ async def put_frames(request: Request, db: DB, user: CurrentUser, delivery_id: C
         data += chunk
         if len(data) > limit:
             raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "Frames upload is too large.")
-    try:
-        n = media.store_frames(d.id, bytes(data), d.window_end - d.window_start + 1)
-    except media.BadUpload as e:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e))
-    d.frames_uploaded = n
-    db.commit()
-    return summary(d, policy=screening(db))
+    return summary(deliveries.store_frames(db, user, delivery_id, bytes(data)), policy=screening(db))
 
 
 @router.get("/{delivery_id}/frames/{name}")
 def get_frame(db: DB, user: CurrentUser, delivery_id: ClientId, name: str = Path(pattern=r"^\d{5}\.jpg$")):
-    d = _need(_get(db, delivery_id, user, write=False))
+    d = need(owned(db, Delivery, delivery_id, user, write=False))
     p = media.frame_path(d.id, int(name[:5]))
     if p is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Frame not uploaded.")
@@ -212,42 +148,30 @@ def get_frame(db: DB, user: CurrentUser, delivery_id: ClientId, name: str = Path
 
 
 @router.patch("/{delivery_id}/correction", response_model=DeliverySummary)
-def correct(body: CorrectionIn, db: DB, user: CurrentUser, delivery_id: ClientId):
+def correct(body: CorrectionIn, db: DB, user: CurrentUser, delivery_id: ClientId, response: Response,
+            if_match: IfMatch = None):
     """The coach nudged AH or BR on the phone."""
-    d = _need(_get(db, delivery_id, user, write=True))
-    for v in (body.corrected_ah, body.corrected_br):
-        if v is not None and not d.window_start <= v <= d.window_end:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Frame is outside the delivery window.")
-    d.corrected_ah, d.corrected_br = body.corrected_ah, body.corrected_br
-    if body.measurement is not None:
-        _put_measurement(db, d, body.measurement)
-    db.commit()
+    d = deliveries.correct(db, user, delivery_id, body, parse_if_match(if_match))
+    response.headers["ETag"] = f'"{d.version}"'
     return summary(d, policy=screening(db))
 
 
 @router.post("/{delivery_id}/review", response_model=DeliverySummary)
 def review(body: ReviewIn, db: DB, admin: AdminUser, delivery_id: ClientId):
     """Admin confirms the AH/BR label and sorts the clip into clean, degraded or reject (UC5, FR-M1-03)."""
-    d = _need(_get(db, delivery_id, admin, write=False))
-    if not (d.window_start <= body.ah <= d.window_end and d.window_start <= body.br <= d.window_end):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Frame is outside the delivery window.")
-    d.label_ah, d.label_br, d.bin = body.ah, body.br, body.bin
-    d.reviewed_at = datetime.now(UTC)
-    d.reviewed_by = admin.id
-    if body.measurement is not None and (body.measurement.ah, body.measurement.br) == (body.ah, body.br):
-        _put_measurement(db, d, body.measurement)
-    audit.record(db, admin, "delivery.review", "delivery", d.id, ah=body.ah, br=body.br, bin=body.bin)
-    db.commit()
-    db.refresh(d)
-    return summary(d, policy=screening(db))
+    return summary(deliveries.review(db, admin, delivery_id, body), policy=screening(db))
+
+
+@router.get("/{delivery_id}/history")
+def history(db: DB, user: CurrentUser, delivery_id: ClientId):
+    """Every AH/BR mark and review of a delivery, oldest first (revisions 0004, 0005)."""
+    d = need(owned(db, Delivery, delivery_id, user, write=False))
+    return {
+        "marks": [dict(event=m.event, source=m.source, frame=m.frame, at=_ms(m.at)) for m in d.marks],
+        "reviews": [dict(ah=r.ah, br=r.br, bin=r.bin, at=_ms(r.at)) for r in d.reviews],
+    }
 
 
 @router.delete("/{delivery_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_delivery(db: DB, user: CurrentUser, delivery_id: ClientId):
-    d = _get(db, delivery_id, user, write=user.role != "admin")
-    if d is None:
-        return
-    db.delete(d)
-    audit.record(db, user, "delivery.delete", "delivery", delivery_id)
-    db.commit()
-    media.delete_frames(delivery_id)
+    deliveries.delete(db, user, delivery_id)

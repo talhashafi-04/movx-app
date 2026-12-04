@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'api.dart';
 import 'screens/signin.dart';
 import 'store.dart';
 import 'theme.dart';
@@ -168,7 +167,7 @@ Future<void> showAccountSheet(BuildContext context) {
                     color: s.syncProblem != null ? C.ochre : C.turf),
                 title: Text(status, style: const TextStyle(fontSize: 14)),
                 subtitle: Text(
-                    [if (s.syncProblem != null) s.syncProblem!, 'Server: ${Api.instance.server.replaceFirst(RegExp(r'^https?://'), '')}']
+                    [if (s.syncProblem != null) s.syncProblem!, 'Server: ${Store.instance.server.replaceFirst(RegExp(r'^https?://'), '')}']
                         .join('\n'),
                     style: const TextStyle(fontSize: 12, height: 1.4)),
                 trailing: TextButton(onPressed: s.syncing ? null : s.refresh, child: const Text('Sync now')),

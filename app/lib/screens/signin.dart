@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../api.dart';
 import '../brand.dart';
 import '../store.dart';
 import '../theme.dart';
@@ -21,7 +20,7 @@ class SignInScreen extends StatefulWidget {
 
 class _SignInScreenState extends State<SignInScreen> {
   /// With no team server set up, movx starts on this phone only.
-  late bool onPhone = !widget.connecting && Api.instance.server.isEmpty && Store.instance.signedOutReason == null;
+  late bool onPhone = !widget.connecting && Store.instance.server.isEmpty && Store.instance.signedOutReason == null;
   bool registering = false;
   bool busy = false;
   bool hide = true;
@@ -47,9 +46,9 @@ class _SignInScreenState extends State<SignInScreen> {
       await Store.instance.startOnPhone(name: name.text, academy: academy.text);
       return;
     }
-    if (Api.instance.server.isEmpty) {
+    if (Store.instance.server.isEmpty) {
       await _editServer();
-      if (Api.instance.server.isEmpty) return;
+      if (Store.instance.server.isEmpty) return;
     }
     setState(() {
       busy = true;
@@ -77,7 +76,7 @@ class _SignInScreenState extends State<SignInScreen> {
   }
 
   Future<void> _editServer() async {
-    final ctl = TextEditingController(text: Api.instance.server);
+    final ctl = TextEditingController(text: Store.instance.server);
     final url = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
@@ -95,13 +94,13 @@ class _SignInScreenState extends State<SignInScreen> {
       ),
     );
     if (url == null) return;
-    await Api.instance.setServer(url);
+    await Store.instance.setServer(url);
     setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final server = Api.instance.server;
+    final server = Store.instance.server;
     return Scaffold(
       appBar: widget.connecting ? AppBar(title: const Text('Connect a team server')) : null,
       body: SafeArea(

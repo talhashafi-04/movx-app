@@ -187,6 +187,22 @@ class SqliteDb extends LocalDb {
       });
 
   @override
+  Future<void> putSquadRow(String table, String id, Map<String, dynamic>? json, {List<Map<String, dynamic>>? outbox}) =>
+      _db.transaction((t) async {
+        if (json == null) {
+          await t.delete(table, where: 'id = ?', whereArgs: [id]);
+        } else {
+          await t.insert(table, table == 'bowlers' ? _bowlerRow(json) : _sessionRow(json), conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+        if (outbox != null) {
+          await t.delete('outbox');
+          for (final o in outbox) {
+            await t.insert('outbox', {'kind': o['kind'], 'id': o['id']});
+          }
+        }
+      });
+
+  @override
   Future<List<Map<String, dynamic>>> outbox() async =>
       (await _db.query('outbox', orderBy: 'seq')).map((r) => {'kind': r['kind'], 'id': r['id']}).toList();
 

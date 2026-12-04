@@ -8,7 +8,11 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import com.google.ai.edge.litert.Environment
 import com.movx.movx.core.Features
+import com.movx.movx.core.ArmSide
 import com.movx.movx.core.ClipCheck
+import com.movx.movx.core.ClipFacts
+import com.movx.movx.core.QualityChain
+import com.movx.movx.core.QualityPolicy
 import com.movx.movx.core.PoseDecode
 import com.movx.movx.core.Tcn
 import org.json.JSONArray
@@ -131,10 +135,7 @@ class Analyzer(
         }
         // A slow-motion tag below 100 fps means the camera really filmed at that rate (FR4).
         val tagged = captureFps?.takeIf { it > 0f }
-        if (tagged != null && tagged < minFps) {
-            throw Rejected("low_capture_fps", "This clip was filmed at ${tagged.roundToInt()} fps.",
-                "movx needs 240 fps slow motion. Record in the app, or in the phone's slow-motion mode.")
-        }
+        gate(ClipFacts(taggedFps = tagged), null)
         val video = VideoFrames(context, uri, rotation)
 
         // ---- pass 1: every frame, small
@@ -167,16 +168,13 @@ class Analyzer(
         val diag = "Read $total frames ($size1, rotation $rotation). Person found in $people1. Model on $pass1Acc. $fpsNote"
         val normalSpeed = if (knownFps == null)
             " It plays at ${playFps.roundToInt()} fps with no slow-motion tag: if it was filmed at normal speed, movx can't measure it." else ""
-        if (total < 60) throw Rejected("too_short", "The clip is too short ($total frames).", "Record from the start of the run-up until after release.", diag)
+        gate(ClipFacts(frames = total), diag)
         val t1 = SystemClock.elapsedRealtime()
         progress("Finding the delivery", 0.0)
         val ev1 = events(rough, total)
-            ?: throw Rejected("no_bowler", "No bowler was found in the clip.", "Film side-on with the whole bowler in frame.", diag)
-        if (ev1.ahScore < minScore || ev1.brScore < minScore) {
-            throw Rejected("no_delivery", "No delivery was found in the clip.",
-                "Make sure the whole action, from arm horizontal to release, is in the recording.$normalSpeed", diag)
-        }
-        checkSpan(ev1.br - ev1.ah, diag)
+        gate(ClipFacts(peopleFound = ev1 != null), diag)
+        ev1!!
+        gate(ClipFacts(ahScore = ev1.ahScore, brScore = ev1.brScore, span = ev1.br - ev1.ah, normalSpeedHint = normalSpeed), diag)
         val ws = max(0, ev1.ah - MARGIN)
         val we = min(total - 1, ev1.br + MARGIN)
 
@@ -203,11 +201,8 @@ class Analyzer(
         progress("Finding AH and BR", 0.0)
         val ev2 = (if (n > 0) events(fine, n) else null)
             ?: throw Rejected("bowler_lost", "The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
-        checkSpan(ev2.br - ev2.ah, diag)
         val armConf = armVisibility(fine, n)
-        if (armConf < minArmConf) {
-            throw Rejected("arm_not_visible", "The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.", diag)
-        }
+        gate(ClipFacts(span = ev2.br - ev2.ah, armConfidence = armConf), diag)
         val t3 = SystemClock.elapsedRealtime()
 
         val kp = JSONArray()
@@ -245,13 +240,10 @@ class Analyzer(
      * 60 fps or slower gives 9 or fewer, and the event model still answers with moderate confidence, so
      * a short span is the reliable sign of a normal-speed clip.
      */
-    private fun checkSpan(span: Int, diag: String) {
-        if (span < minSpan) {
-            throw Rejected("not_slow_motion", "This clip doesn't look like 240 fps slow motion.",
-                "Arm horizontal to release lasts only $span frames here; at 240 fps it takes about 18 to 35. " +
-                    "Record in the app or in the phone's slow-motion mode, and import the original file, " +
-                    "not a WhatsApp or edited copy.", diag)
-        }
+    /** Runs the quality chain (A18) on what is known so far; the first failing gate rejects the clip. */
+    private fun gate(f: ClipFacts, diag: String?) {
+        QualityChain.of(QualityPolicy(minFps = minFps.roundToInt(), minScore = minScore, minSpan = minSpan, minArmConf = minArmConf))
+            .first(f)?.let { throw Rejected(it.code, it.reason, it.fix, diag) }
     }
 
     private fun events(kpts: FloatArray, t: Int): Tcn.Events? {
@@ -264,11 +256,14 @@ class Analyzer(
         }
     }
 
-    /** Mean confidence of the right shoulder, elbow and wrist over the frames with a bowler. */
+    /** The measured arm (A2 seam): only the right arm until mirroring is validated on left-arm clips. */
+    private val arm = ArmSide.RIGHT
+
+    /** Mean confidence of the bowling arm's shoulder, elbow and wrist over the frames with a bowler. */
     private fun armVisibility(kpts: FloatArray, t: Int): Double {
         var s = 0.0
         var c = 0
-        for (f in 0 until t) for (k in intArrayOf(6, 8, 10)) {
+        for (f in 0 until t) for (k in arm.joints) {
             val v = kpts[f * 51 + k * 3 + 2]
             if (!v.isNaN()) { s += v; c++ }
         }

@@ -147,3 +147,14 @@ class PhoneTeamData implements TeamData {
     ].join('\r\n');
   }
 }
+
+/// Coach accounts on the team server (admin only): list, create, approve or disable, reset a password.
+class CoachAccounts {
+  CoachAccounts(this.api);
+  final Api api;
+  Future<List<Map<String, dynamic>>> list() => api.users();
+  Future<void> update(String id, Map<String, dynamic> changes) => api.updateUser(id, changes);
+  Future<String> resetPassword(String id) => api.resetPassword(id);
+  Future<String> create({required String email, required String name, String academy = '', String role = 'coach'}) =>
+      api.createUser(email: email, name: name, academy: academy, role: role);
+}

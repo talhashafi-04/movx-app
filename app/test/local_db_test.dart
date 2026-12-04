@@ -131,6 +131,16 @@ void main() {
       {'kind': 'delivery', 'id': 'd1'},
     ]);
 
+    // A15: one row and the outbox in one transaction.
+    await db.putSquadRow('bowlers', 'b2', {'id': 'b2', 'alias': 'B', 'consent': false}, outbox: [
+      {'kind': 'delivery', 'id': 'd1'},
+      {'kind': 'bowler', 'id': 'b2'},
+    ]);
+    expect((await db.bowlers()).map((b) => b['alias']), ['A', 'B']);
+    expect((await db.outbox()).last, {'kind': 'bowler', 'id': 'b2'});
+    await db.putSquadRow('bowlers', 'b2', null);
+    expect((await db.bowlers()).map((b) => b['alias']), ['A']);
+
     // Saving the squad again replaces it.
     await db.saveSquad([], []);
     expect(await db.bowlers(), isEmpty);

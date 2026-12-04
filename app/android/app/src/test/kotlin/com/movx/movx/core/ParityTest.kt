@@ -10,10 +10,12 @@ import kotlin.math.abs
 
 /**
  * Checks the Kotlin features and TCN against fixtures written by the Python code (ref/export_tcn.py).
- * Set -Dmovx.fixtures=DIR (with tcn.bin and the clip .bin files) to run it.
+ * By default it runs on the synthetic clips in src/test/fixtures/parity (server/make_parity_fixtures.py) with the
+ * shipped model; set -Dmovx.fixtures=DIR (tcn.bin and clip .bin files from ref/export_tcn.py) for real clips.
  */
 class ParityTest {
-    private val dir = System.getProperty("movx.fixtures")?.let(::File)
+    private val dir = System.getProperty("movx.fixtures")?.let(::File) ?: File("src/test/fixtures/parity").takeIf { it.isDirectory }
+    private val model get() = File(dir, "tcn.bin").takeIf { it.exists() } ?: File("src/main/assets/models/tcn.bin")
 
     private class Fixture(val t: Int, val nf: Int, val ah: Int, val br: Int, val kpts: FloatArray, val feats: FloatArray, val probs: FloatArray)
 
@@ -26,8 +28,8 @@ class ParityTest {
 
     @Test
     fun matchesPython() {
-        assumeTrue("set -Dmovx.fixtures", dir != null)
-        val tcn = File(dir, "tcn.bin").inputStream().use { Tcn.load(it) }
+        assumeTrue("no parity fixtures", dir != null)
+        val tcn = model.inputStream().use { Tcn.load(it) }
         val clips = dir!!.listFiles { f -> f.name.endsWith(".bin") && f.name != "tcn.bin" }!!.sorted()
         var worstFeat = 0f
         var worstProb = 0f
@@ -45,6 +47,7 @@ class ParityTest {
             assertEquals("${c.name} AH", fx.ah, ev.ah + 1)
             assertEquals("${c.name} BR", fx.br, ev.br + 1)
         }
+        assert(clips.isNotEmpty()) { "no clips in $dir" }
         println("${clips.size} clips, max feature diff $worstFeat, max probability diff $worstProb")
         assert(worstFeat < 1e-4f) { "features differ by $worstFeat" }
         assert(worstProb < 1e-4f) { "probabilities differ by $worstProb" }

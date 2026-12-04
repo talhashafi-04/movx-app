@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../api.dart';
 import '../pipeline.dart';
 import '../role_widgets.dart';
 import '../store.dart';
@@ -470,7 +469,7 @@ class _CoachesScreenState extends State<CoachesScreen> {
     return _Fetch<(List<Map<String, dynamic>>, List<Bowler>)>(
       key: ValueKey(version),
       load: () async {
-        final u = Api.instance.users(), b = Store.instance.teamBowlers();
+        final u = Store.instance.coaches.list(), b = Store.instance.teamBowlers();
         return (await u, await b);
       },
       top: _title('Accounts', 'Coaches ask for an account in the app. Approve them here, or add one yourself.',
@@ -597,11 +596,11 @@ class _UserRow extends StatelessWidget {
   bool get me => Store.instance.account?.id == id;
 
   Future<void> _act(BuildContext context, String action) async {
-    final api = Api.instance;
+    final api = Store.instance.coaches;
     try {
       switch (action) {
         case 'approve' || 'enable':
-          await api.updateUser(id, {'status': 'active'});
+          await api.update(id, {'status': 'active'});
           if (context.mounted) _toast(context, action == 'approve' ? '$name can sign in now' : '$name can sign in again');
         case 'decline' || 'disable':
           final ok = await _confirm(
@@ -612,7 +611,7 @@ class _UserRow extends StatelessWidget {
                   : 'They are signed out on every phone and can\'t sign in until you enable the account. Their data stays.',
               action == 'decline' ? 'Decline' : 'Disable');
           if (!ok) return;
-          await api.updateUser(id, {'status': 'disabled'});
+          await api.update(id, {'status': 'disabled'});
         case 'reset':
           final ok = await _confirm(context, 'Reset $name\'s password?',
               'They are signed out everywhere and get a temporary password, which you pass on to them.', 'Reset');
@@ -753,7 +752,7 @@ class _AddAccountDialogState extends State<_AddAccountDialog> {
       error = null;
     });
     try {
-      final pw = await Api.instance.createUser(email: email.text.trim(), name: name.text.trim(), academy: academy.text.trim(), role: role);
+      final pw = await Store.instance.coaches.create(email: email.text.trim(), name: name.text.trim(), academy: academy.text.trim(), role: role);
       if (mounted) Navigator.pop(context, (name.text.trim(), pw));
     } on ApiException catch (e) {
       if (mounted) {
@@ -826,7 +825,7 @@ class _ScreeningSettingsScreenState extends State<ScreeningSettingsScreen> {
     if (store.onPhone) return store.teamDeliveries();
     // Start from what the server has now, in case another admin changed it.
     try {
-      final j = await Api.instance.screening();
+      final j = await Store.instance.serverScreening();
       if (mounted && !dirty) {
         setState(() {
           st.read(j);

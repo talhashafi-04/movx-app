@@ -99,6 +99,7 @@ class BowlerOut(BowlerIn):
     coach_id: str
     coach_name: str = ""
     updated_at: datetime
+    version: int = 1
 
 
 class SessionIn(Camel):
@@ -112,6 +113,7 @@ class SessionOut(SessionIn):
     id: str
     coach_id: str
     updated_at: datetime
+    version: int = 1
 
 
 # ---- deliveries
@@ -237,6 +239,7 @@ class DeliverySummary(Camel):
     measurement: dict | None = None
     delivery_type: str | None = None
     frames_deleted: bool = False
+    version: int = 1
 
 
 class DeliveryOut(DeliverySummary):
