@@ -41,7 +41,7 @@ class CompareScreen extends StatelessWidget {
           ],
         );
 
-    String ms(Analysis a) => '${((a.br - a.ah) / 240 * 1000).round()} ms';
+    String ms(Analysis a) => '${a.ahToBrMs} ms';
     return Scaffold(
       appBar: AppBar(title: const Text('Compare deliveries')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [

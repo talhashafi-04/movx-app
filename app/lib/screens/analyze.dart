@@ -89,7 +89,7 @@ class _AnalyzeScreenState extends State<AnalyzeScreen> {
       const SizedBox(height: 16),
       const _Check(Icons.swap_horiz, 'Side-on', 'Phone square to the run-up, on the bowling-arm side'),
       const _Check(Icons.accessibility_new, 'Whole bowler in frame', 'From arm horizontal to well after release'),
-      const _Check(Icons.speed, '240 fps', 'Recorded in the app, or the phone\'s slow-motion mode'),
+      const _Check(Icons.speed, '240 fps', 'Recorded in the app or the phone\'s slow-motion mode. Import the original file, not a WhatsApp copy'),
       const _Check(Icons.back_hand_outlined, 'Right-arm bowlers', 'Left-arm actions are not supported yet'),
       const SizedBox(height: 20),
       FilledButton.icon(onPressed: () => _go(p.recordVideo), icon: const Icon(Icons.fiber_manual_record), label: const Text('Record')),

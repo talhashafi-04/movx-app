@@ -181,6 +181,22 @@ def features(k):
     return np.concatenate([xy.reshape(T, -1), vel.reshape(T, -1), conf, ang], 1).astype(np.float32)
 
 
+# ---------------------------------------------------------------- frame rate
+
+MIN_FPS = 100
+MIN_SPAN = 12
+
+
+def check_span(span):
+    """AH to BR takes 18-35 frames at 240 fps on the 84 labelled clips; a clip filmed at 60 fps or slower
+    gives 9 or fewer while the event model still answers, so a short span marks a normal-speed clip."""
+    if span < MIN_SPAN:
+        raise Rejected("This clip doesn't look like 240 fps slow motion.",
+                       f"Arm horizontal to release lasts only {span} frames here; at 240 fps it takes about 18 to 35. "
+                       "Record in the app or in the phone's slow-motion mode, and import the original file, "
+                       "not a WhatsApp or edited copy.")
+
+
 # ---------------------------------------------------------------- the two passes
 
 class Analyzer:
@@ -230,6 +246,11 @@ class Analyzer:
         if total < 60:
             raise Rejected(f"The clip is too short ({total} frames).", "Record from the start of the run-up until after release.")
         rough = np.array(rough)
+        # The web upload carries no slow-motion tag, so the rate is known only when the file plays at >= 100 fps;
+        # otherwise it is judged from the delivery span (see check_span), as on the phone.
+        known_fps = fps if fps and fps >= MIN_FPS else None
+        normal_speed = (f" It plays at {round(fps)} fps with no slow-motion tag: if it was filmed at normal speed, "
+                        "movx can't measure it.") if known_fps is None and fps else ""
         t1 = time.time()
         progress("Finding the delivery", 0.0)
         ev1 = self._events(rough)
@@ -237,7 +258,8 @@ class Analyzer:
             raise Rejected("No bowler was found in the clip.", "Film side-on with the whole bowler in frame.")
         if ev1["ahScore"] < MIN_SCORE or ev1["brScore"] < MIN_SCORE:
             raise Rejected("No delivery was found in the clip.",
-                           "Make sure the whole action, from arm horizontal to release, is in the recording.")
+                           "Make sure the whole action, from arm horizontal to release, is in the recording." + normal_speed)
+        check_span(ev1["br"] - ev1["ah"])
         ws, we = max(0, ev1["ah"] - MARGIN), min(total - 1, ev1["br"] + MARGIN)
         n = we - ws + 1
 
@@ -269,6 +291,7 @@ class Analyzer:
         ev2 = self._events(fine) if n else None
         if ev2 is None:
             raise Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.")
+        check_span(ev2["br"] - ev2["ah"])
         arm = fine[:, [R_SHOULDER, R_ELBOW, R_WRIST], 2]
         arm_conf = float(np.nanmean(arm)) if not np.isnan(arm).all() else 0.0
         if arm_conf < MIN_ARM_CONF:
@@ -279,7 +302,8 @@ class Analyzer:
         res = {
             "version": 1, "id": out_dir.name, "createdAt": int(time.time() * 1000), "source": source,
             "frameCount": total, "durationMs": int(total / fps * 1000) if fps else 0,
-            "captureFps": None, "width": size[0], "height": size[1],
+            "captureFps": None, "playFps": round(fps, 2) if fps else 0,
+            "fps": float(known_fps or 240), "fpsAssumed": known_fps is None, "width": size[0], "height": size[1],
             "windowStart": ws + 1, "windowEnd": ws + n,
             "ah": ws + ev2["ah"] + 1, "br": ws + ev2["br"] + 1,
             "ahScore": ev2["ahScore"], "brScore": ev2["brScore"],

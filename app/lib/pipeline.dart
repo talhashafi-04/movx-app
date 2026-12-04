@@ -36,6 +36,18 @@ class Analysis {
   int get detectedBr => json['br'] as int;
   int get ah => json['correctedAh'] as int? ?? detectedAh;
   int get br => json['correctedBr'] as int? ?? detectedBr;
+  /// Capture rate the frames were taken at. Results from before 1.11 (and server copies) were all 240 fps.
+  double get fps => (json['fps'] as num?)?.toDouble() ?? 240;
+
+  /// No slow-motion tag and a normal playback rate: 240 fps was assumed because the delivery span fits it.
+  bool get fpsAssumed => json['fpsAssumed'] == true;
+
+  /// Arm horizontal to release, in milliseconds of real time.
+  int get ahToBrMs => ((br - ah) / fps * 1000).round();
+
+  /// A span this short fits 120 fps footage as well as a fast 240 fps arm, so an assumed rate is worth checking.
+  bool get fpsDoubtful => fpsAssumed && br - ah < 18;
+
   bool get corrected => json['correctedAh'] != null || json['correctedBr'] != null;
   double get ahScore => (json['ahScore'] as num).toDouble();
   double get brScore => (json['brScore'] as num).toDouble();

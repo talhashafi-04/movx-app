@@ -272,7 +272,7 @@ class _BowlerProfileScreenState extends State<BowlerProfileScreen> {
         builder: (context, snap) {
           final items = snap.data ?? [];
           final check = items.where((a) => a.needsCheck).length;
-          final spans = items.map((a) => (a.br - a.ah) / 240 * 1000).toList()..sort();
+          final spans = items.map((a) => a.ahToBrMs.toDouble()).toList()..sort();
           final median = spans.isEmpty ? null : spans[spans.length ~/ 2].round();
           return ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
             Row(children: [
@@ -388,7 +388,7 @@ class _SpanChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shown = items.length > 16 ? items.sublist(items.length - 16) : items;
-    final ms = shown.map((a) => (a.br - a.ah) / 240 * 1000).toList();
+    final ms = shown.map((a) => a.ahToBrMs.toDouble()).toList();
     final top = ms.reduce((a, b) => a > b ? a : b);
     return SizedBox(
       height: 110,

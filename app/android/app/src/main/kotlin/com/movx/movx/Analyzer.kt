@@ -57,6 +57,12 @@ class Analyzer(
         } finally {
             r.release()
         }
+        // A slow-motion tag below 100 fps means the camera really filmed at that rate (FR4).
+        val tagged = captureFps?.takeIf { it > 0f }
+        if (tagged != null && tagged < MIN_FPS) {
+            throw Rejected("This clip was filmed at ${tagged.roundToInt()} fps.",
+                "movx needs 240 fps slow motion. Record in the app, or in the phone's slow-motion mode.")
+        }
         val video = VideoFrames(context, uri, rotation)
 
         // ---- pass 1: every frame, small
@@ -79,7 +85,16 @@ class Analyzer(
         }
         val total = roughList.size
         val rough = FloatArray(total * 51).also { a -> roughList.forEachIndexed { i, k -> k.copyInto(a, i * 51) } }
-        val diag = "Read $total frames ($size1, rotation $rotation). Person found in $people1. Model on $pass1Acc."
+        val playFps = if (durationMs > 0) total * 1000f / durationMs else 0f
+        // Known capture rate: the slow-motion tag (in-app and most phone slow-motion files), or a file that
+        // plays at a high rate. A slow-motion clip re-shared at 30 fps (WhatsApp, editors) has neither, so its
+        // rate is judged from the delivery itself below.
+        val knownFps: Float? = tagged ?: playFps.takeIf { it >= MIN_FPS }
+        val fpsNote = "Plays at ${playFps.roundToInt()} fps, " +
+            (if (tagged != null) "tagged ${tagged.roundToInt()} fps." else "no slow-motion tag.")
+        val diag = "Read $total frames ($size1, rotation $rotation). Person found in $people1. Model on $pass1Acc. $fpsNote"
+        val normalSpeed = if (knownFps == null)
+            " It plays at ${playFps.roundToInt()} fps with no slow-motion tag: if it was filmed at normal speed, movx can't measure it." else ""
         if (total < 60) throw Rejected("The clip is too short ($total frames).", "Record from the start of the run-up until after release.", diag)
         val t1 = SystemClock.elapsedRealtime()
         progress("Finding the delivery", 0.0)
@@ -87,8 +102,9 @@ class Analyzer(
             ?: throw Rejected("No bowler was found in the clip.", "Film side-on with the whole bowler in frame.", diag)
         if (ev1.ahScore < MIN_SCORE || ev1.brScore < MIN_SCORE) {
             throw Rejected("No delivery was found in the clip.",
-                "Make sure the whole action, from arm horizontal to release, is in the recording.", diag)
+                "Make sure the whole action, from arm horizontal to release, is in the recording.$normalSpeed", diag)
         }
+        checkSpan(ev1.br - ev1.ah, diag)
         val ws = max(0, ev1.ah - MARGIN)
         val we = min(total - 1, ev1.br + MARGIN)
 
@@ -115,6 +131,7 @@ class Analyzer(
         progress("Finding AH and BR", 0.0)
         val ev2 = (if (n > 0) events(fine, n) else null)
             ?: throw Rejected("The bowler was lost during the delivery.", "Keep the whole bowler in frame.", diag)
+        checkSpan(ev2.br - ev2.ah, diag)
         val armConf = armVisibility(fine, n)
         if (armConf < MIN_ARM_CONF) {
             throw Rejected("The bowling arm isn't clearly visible.", "Film from the bowling-arm side, side-on, in good light.", diag)
@@ -131,6 +148,9 @@ class Analyzer(
             .put("frameCount", total)
             .put("durationMs", durationMs)
             .put("captureFps", captureFps ?: JSONObject.NULL)
+            .put("playFps", (playFps * 100).roundToInt() / 100.0)
+            .put("fps", (knownFps ?: 240f).toDouble())
+            .put("fpsAssumed", knownFps == null)
             .put("width", size[0]).put("height", size[1])
             .put("windowStart", ws + 1).put("windowEnd", ws + n)
             .put("ah", ws + ev2.ah + 1).put("br", ws + ev2.br + 1)
@@ -144,6 +164,20 @@ class Analyzer(
             .put("keypoints", kp)
         File(outDir, "result.json").writeText(res.toString())
         return res
+    }
+
+    /**
+     * Arm horizontal to release takes 18 to 35 frames at 240 fps on the 84 labelled clips. A clip filmed at
+     * 60 fps or slower gives 9 or fewer, and the event model still answers with moderate confidence, so
+     * a short span is the reliable sign of a normal-speed clip.
+     */
+    private fun checkSpan(span: Int, diag: String) {
+        if (span < MIN_SPAN) {
+            throw Rejected("This clip doesn't look like 240 fps slow motion.",
+                "Arm horizontal to release lasts only $span frames here; at 240 fps it takes about 18 to 35. " +
+                    "Record in the app or in the phone's slow-motion mode, and import the original file, " +
+                    "not a WhatsApp or edited copy.", diag)
+        }
     }
 
     private fun events(kpts: FloatArray, t: Int): Tcn.Events? {
@@ -187,5 +221,7 @@ class Analyzer(
         const val SAVE_MAX = 1280
         const val MIN_SCORE = 0.2f
         const val MIN_ARM_CONF = 0.4
+        const val MIN_FPS = 100f
+        const val MIN_SPAN = 12
     }
 }

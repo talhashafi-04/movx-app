@@ -274,7 +274,14 @@ class _ResultScreenState extends State<ResultScreen> {
           Expanded(child: _event('Ball release', 'BR', br, a.brConfident, (v) => setState(() => br = v))),
         ]),
         const SizedBox(height: 12),
-        Text('Arm horizontal to release took ${((br - ah) / 240 * 1000).round()} ms.', style: const TextStyle(color: C.ink700)),
+        Text('Arm horizontal to release took ${((br - ah) / a.fps * 1000).round()} ms.', style: const TextStyle(color: C.ink700)),
+        if (a.fpsDoubtful) ...[
+          const SizedBox(height: 4),
+          Text(
+              'This file has no slow-motion tag, so movx assumed 240 fps. AH to BR is only ${br - ah} frames, which also '
+              'fits 120 fps footage: if the clip was filmed at 120 fps, the times are half and AH/BR less exact.',
+              style: const TextStyle(fontSize: 12, color: C.ochre, height: 1.4)),
+        ],
         if ((!a.ahConfident || !a.brConfident) && !a.reviewed) ...[
           const SizedBox(height: 4),
           const Text('Marked "Check": look at the frame and nudge it with the arrows if it\'s off.',
@@ -444,7 +451,9 @@ class DetailsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Technical details')),
       body: ListView(padding: const EdgeInsets.fromLTRB(20, 4, 20, 24), children: [
-        _row('AH / BR frame', '${a.ah} / ${a.br} (${a.br - a.ah} frames apart at 240 fps)'),
+        _row('AH / BR frame', '${a.ah} / ${a.br} (${a.br - a.ah} frames apart at ${a.fps.round()} fps)'),
+        _row('Frame rate',
+            '${a.fps.round()} fps${a.fpsAssumed ? ' (assumed: plays at ${(a.json['playFps'] as num?)?.round() ?? '?'} fps, no slow-motion tag)' : ''}'),
         if (a.corrected) _row('Detected', 'AH ${a.detectedAh}, BR ${a.detectedBr}'),
         _row('Clip', '${a.frameCount} frames'),
         _row('Delivery window', 'frames ${a.windowStart} to ${a.windowEnd}'),
